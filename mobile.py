@@ -479,11 +479,18 @@ st.markdown(
 
 if st.session_state.is_speaking and st.session_state.audio_b64:
     st.markdown(f'<div class="speech-sub">🗣️ "{st.session_state.speech_text}"</div>', unsafe_allow_html=True)
-    audio_tag = f'<audio autoplay style="display:none;"><source src="data:audio/mp3;base64,{st.session_state.audio_b64}" type="audio/mp3"></audio>'
+    
+    # 오디오 태그 삽입
+    audio_tag = f"""
+    <audio id="ambientAudio" autoplay style="display:none;">
+        <source src="data:audio/mp3;base64,{st.session_state.audio_b64}" type="audio/mp3">
+    </audio>
+    """
     st.markdown(audio_tag, unsafe_allow_html=True)
     
+    # 💡 한글 발음 속도에 맞춰 대기 시간 보정 (글자당 0.28초 + 여유 2.5초)
     text_len = len(st.session_state.speech_text)
-    safe_duration = max(3.5, (text_len * 0.18) + 1.8)
+    safe_duration = max(4.0, (text_len * 0.28) + 2.5)
     time.sleep(safe_duration)
     
     st.session_state.is_speaking = False
