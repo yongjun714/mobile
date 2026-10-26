@@ -1,0 +1,6 @@
+streamlit
+google-genai
+gtts
+requests
+google-auth
+google-api-python-client
