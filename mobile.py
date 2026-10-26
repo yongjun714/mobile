@@ -490,7 +490,7 @@ if st.session_state.is_speaking and st.session_state.audio_b64:
     
     # 💡 한글 발음 속도에 맞춰 대기 시간 보정 (글자당 0.28초 + 여유 2.5초)
     text_len = len(st.session_state.speech_text)
-    safe_duration = max(2.0, (text_len * 0.19) + 0.8)
+    safe_duration = max(2.0, (text_len * 0.19) + 1.2)
     time.sleep(safe_duration)
     
     st.session_state.is_speaking = False
