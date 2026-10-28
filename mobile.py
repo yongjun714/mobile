@@ -126,7 +126,6 @@ def get_cached_calendar_service():
     except Exception as e:
         err_msg = str(e)
         st.session_state["cal_debug_err"] = f"인증 실패: {err_msg}"
-        print(f"[서비스 계정 인증 예외]: {err_msg}")
         return None
 
 def get_calendar_events_for_date(target_date: datetime.date):
@@ -162,7 +161,6 @@ def get_calendar_events_for_date(target_date: datetime.date):
     except Exception as e:
         err_msg = str(e)
         st.session_state["cal_debug_err"] = f"API 오류: {err_msg}"
-        print(f"[캘린더 API 호출 오류 상세]: {err_msg}")
         return []
 
 def add_event_to_google_calendar(summary: str, iso_start_time: str, duration_hours: int = 1):
@@ -187,14 +185,14 @@ def add_event_to_google_calendar(summary: str, iso_start_time: str, duration_hou
                 ],
             },
         }
-        res = service.events().insert(calendarId=TARGET_CALENDAR_ID, body=event).execute()
+        service.events().insert(calendarId=TARGET_CALENDAR_ID, body=event).execute()
         return True
     except Exception as e:
         st.session_state["cal_debug_err"] = f"일정 추가 실패: {str(e)}"
         return False
 
 # ==========================================
-# 🌌 CSS 스타일 (채팅창 완전 숨김)
+# 🌌 CSS 스타일 (깔끔한 다크 레이아웃)
 # ==========================================
 st.markdown(
     """
@@ -281,9 +279,14 @@ details > summary::-webkit-details-marker {
     color: #fef08a !important;
 }
 
-/* 텍스트 입력창들을 화면에서 완전히 보이지 않게 처리 (브릿지 역할만 수행) */
+/* 음성/비전 브릿지 필드를 완전 투명하게 숨김 */
 div[data-testid="stTextInput"] {
-    display: none !important;
+    position: absolute !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+    height: 0px !important;
+    margin: 0 !important;
+    padding: 0 !important;
 }
 </style>
 """,
@@ -328,9 +331,10 @@ async function autoCaptureSilentSnapshot() {
             const b64Data = canvas.toDataURL('image/jpeg', 0.6).split(',')[1];
             const hiddenVisionInput = window.parent.document.querySelector('input[aria-label="hidden_vision_carrier"]');
             if (hiddenVisionInput && b64Data) {
-                hiddenVisionInput.value = b64Data;
+                const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+                nativeSetter.call(hiddenVisionInput, b64Data);
                 hiddenVisionInput.dispatchEvent(new Event('input', { bubbles: true }));
-                hiddenVisionInput.dispatchEvent(new KeyboardEvent('keydown', {'key': 'Enter', 'bubbles': true}));
+                hiddenVisionInput.dispatchEvent(new Event('change', { bubbles: true }));
             }
         }, 400);
     } catch (err) {}
@@ -368,7 +372,7 @@ def call_gemini(prompt: str, image_part=None, system_instruction=None) -> dict:
         print(f"[Gemini 호출 예외]: {e}")
         return None
 
-# ☀️ 모닝 브리핑 함수
+# ☀️ 모닝 브리핑
 def trigger_morning_briefing():
     today = get_kst_now().date()
     today_events = get_calendar_events_for_date(today)
@@ -406,7 +410,7 @@ def trigger_morning_briefing():
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
 
-# 🌙 데일리 리캡 함수
+# 🌙 데일리 리캡
 def trigger_evening_recap():
     tomorrow = get_kst_now().date() + datetime.timedelta(days=1)
     tomorrow_events = get_calendar_events_for_date(tomorrow)
@@ -446,7 +450,7 @@ def trigger_evening_recap():
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
 
-# 🎙️ 전체 음성 명령 라우터
+# 🎙️ 전체 음성 라우터
 def process_user_speech(user_text: str):
     cleaned = user_text.strip()
     if len(cleaned) < 2:
@@ -504,7 +508,7 @@ def analyze_vision_and_speak(image_bytes: bytes):
             st.session_state.is_speaking = True
 
 # ==========================================
-# 🌌 HTML5 캔버스: 점점점 별빛 파동 오라클
+# 🌌 별빛 오라클 캔버스
 # ==========================================
 is_active_js = "true" if st.session_state.is_speaking else "false"
 
@@ -540,7 +544,6 @@ star_wave_canvas_html = f"""
 
         angleOffset += isSpeaking ? 0.035 : 0.012;
 
-        // 중앙 십자 1등성 별
         ctx.save();
         ctx.translate(cx, cy);
         
@@ -567,7 +570,6 @@ star_wave_canvas_html = f"""
         ctx.fill();
         ctx.restore();
 
-        // 점점점 별무리 파동
         particles.forEach((p) => {{
             const wave = Math.sin(p.baseAngle * 4 + angleOffset * p.freq + p.phase) * (isSpeaking ? 14 : 6);
             const secondaryWave = Math.cos(p.baseAngle * 2 - angleOffset * 2) * (isSpeaking ? 6 : 3);
@@ -624,7 +626,6 @@ if st.session_state.is_speaking and st.session_state.audio_b64:
     audio_tag = f'<audio autoplay style="display:none;"><source src="data:audio/mp3;base64,{st.session_state.audio_b64}" type="audio/mp3"></audio>'
     st.markdown(audio_tag, unsafe_allow_html=True)
     
-    # 음성 재생 시간 지연
     text_len = len(st.session_state.speech_text)
     safe_duration = max(2.2, (text_len * 0.21) + 1.2)
     time.sleep(safe_duration)
@@ -638,7 +639,9 @@ if st.session_state.silent_alert:
     st.markdown(f'<div class="silent-banner">{st.session_state.silent_alert}</div>', unsafe_allow_html=True)
     st.session_state.silent_alert = ""
 
-# 음성 입력 컴포넌트
+# ==========================================
+# 🎙️ 상시 청취 마이크 (React DOM 완벽 동기화 엔진)
+# ==========================================
 continuous_voice_js = """
 <div style="display: flex; justify-content: center; align-items: center; margin-top: 15px;">
     <button id="micBtn" onclick="toggleContinuousMic()" style="
@@ -655,6 +658,18 @@ continuous_voice_js = """
     let speechBuffer = "";
     let speechTimer = null;
     const btn = document.getElementById("micBtn");
+
+    function sendToStreamlit(value) {
+        const inputField = window.parent.document.querySelector('input[aria-label="hidden_voice_carrier"]');
+        if (!inputField) return;
+        
+        // React 16+의 native value setter를 강제 호출하여 Streamlit 백엔드로 즉시 전송
+        const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+        nativeSetter.call(inputField, value);
+        inputField.dispatchEvent(new Event('input', { bubbles: true }));
+        inputField.dispatchEvent(new Event('change', { bubbles: true }));
+        inputField.dispatchEvent(new KeyboardEvent('keydown', {'key': 'Enter', 'bubbles': true}));
+    }
 
     if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
         const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -688,14 +703,9 @@ continuous_voice_js = """
             speechTimer = setTimeout(() => {
                 const finalSentence = (speechBuffer + " " + currentSpeech).trim();
                 if (finalSentence.length >= 2) {
-                    btn.innerHTML = "⚡ 입력 접수됨 · 분석 중...";
+                    btn.innerHTML = "⚡ 접수 완료 · 처리 중...";
                     btn.style.boxShadow = "0 0 10px rgba(254, 240, 138, 0.4)";
-                    const inputField = window.parent.document.querySelector('input[aria-label="hidden_voice_carrier"]');
-                    if (inputField) {
-                        inputField.value = finalSentence;
-                        inputField.dispatchEvent(new Event('input', { bubbles: true }));
-                        inputField.dispatchEvent(new KeyboardEvent('keydown', {'key': 'Enter', 'bubbles': true}));
-                    }
+                    sendToStreamlit(finalSentence);
                 }
                 speechBuffer = "";
                 setTimeout(() => {
@@ -706,7 +716,7 @@ continuous_voice_js = """
                         btn.style.boxShadow = "none";
                     }
                 }, 1000);
-            }, 1200);
+            }, 1100);
         };
 
         recognition.onend = function() {
@@ -744,7 +754,7 @@ continuous_voice_js = """
 """
 components.html(continuous_voice_js, height=45)
 
-# 🔒 화면에는 보이지 않는 음성 및 비전 수신용 히든 필드 (CSS로 display:none 처리됨)
+# 음성 수신용 히든 필드
 hidden_voice_data = st.text_input(
     "hidden_voice_carrier",
     key="hidden_voice_carrier",
@@ -752,7 +762,6 @@ hidden_voice_data = st.text_input(
 )
 if hidden_voice_data and not st.session_state.is_speaking:
     user_speech_text = hidden_voice_data
-    # 즉시 처리 후 세션 값 비우기
     st.session_state["hidden_voice_carrier"] = ""
     process_user_speech(user_speech_text)
     st.rerun()
@@ -801,11 +810,9 @@ with st.expander("⚙️ Controls & Sync Panel", expanded=False):
     st.markdown("---")
     st.markdown("**📅 구글 캘린더 실시간 일정 현황**")
     
-    # 한국 시간 기준 오늘 날짜 계산 및 조회
     kst_today = get_kst_now().date()
     today_live_events = get_calendar_events_for_date(kst_today)
     
-    # 갱신된 실시간 진단 상태 표시
     if "cal_debug_err" in st.session_state:
         st.caption(f"연결 상태: `{st.session_state['cal_debug_err']}`")
         
