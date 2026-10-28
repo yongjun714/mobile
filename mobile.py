@@ -104,7 +104,7 @@ SERVICE_ACCOUNT_FILE = 'service_account.json'
 SCOPES = ['https://www.googleapis.com/auth/calendar']
 
 # ==========================================
-# 📅 캘린더 서비스 인증 및 오류 디버깅 보강
+# 📅 캘린더 서비스 인증 및 KST 조회
 # ==========================================
 @st.cache_resource(show_spinner=False)
 def get_cached_calendar_service():
@@ -114,7 +114,6 @@ def get_cached_calendar_service():
     try:
         if "gcp_service_account" in st.secrets:
             creds_dict = dict(st.secrets["gcp_service_account"])
-            # TOML 줄바꿈 역슬래시 이스케이프 보정
             if "private_key" in creds_dict:
                 creds_dict["private_key"] = creds_dict["private_key"].replace("\\n", "\n")
             creds = service_account.Credentials.from_service_account_info(creds_dict, scopes=SCOPES)
@@ -136,7 +135,6 @@ def get_calendar_events_for_date(target_date: datetime.date):
         return [f"{ev['time']} : {ev['title']}" for ev in st.session_state.calendar_events]
     
     try:
-        # 한국 표준시(KST, UTC+9) 기준 당일 00:00:00 ~ 23:59:59 타임스탬프 계산
         start_dt = datetime.datetime.combine(target_date, datetime.time.min, tzinfo=KST).isoformat()
         end_dt = datetime.datetime.combine(target_date, datetime.time.max, tzinfo=KST).isoformat()
 
@@ -390,7 +388,8 @@ def call_gemini(prompt: str, image_part=None, system_instruction=None) -> dict:
             config=config
         )
         return json.loads(res.text)
-    except Exception:
+    except Exception as e:
+        print(f"[Gemini 호출 예외]: {e}")
         return None
 
 def process_user_speech(user_text: str):
@@ -420,30 +419,40 @@ def process_user_speech(user_text: str):
         st.session_state.daily_logs.append(f"[{get_kst_now().strftime('%H:%M')}] {res.get('title', cleaned)}")
         st.session_state.silent_alert = "📝 일상 메모 기록됨"
 
-# ☀️ 모닝 브리핑: 실시간 날씨 + 오늘 구글 캘린더 일정
+# ☀️ 모닝 브리핑: 실시간 날씨 + 오늘 구글 캘린더 일정 (일정 강제 전달 보강)
 def trigger_morning_briefing():
     today = get_kst_now().date()
     today_events = get_calendar_events_for_date(today)
     
     if today_events:
         cal_str = "\n".join([f"- {ev}" for ev in today_events])
+        events_summary = ", ".join(today_events)
+        fallback_cal = f"오늘 예정된 일정으로는 {events_summary}가 있습니다."
     else:
         cal_str = "오늘 예정된 일정이 없습니다."
+        fallback_cal = "오늘 예정된 특별한 일정은 없습니다."
         
     weather = get_live_weather()
     prompt = f"""
-    당신은 자비스와 같은 상시 비서 에이전트입니다.
-    [오늘 날씨]: {weather}
-    [오늘 구글 캘린더 일정]:
+    당신은 자비스와 같은 인공지능 개인 비서입니다.
+    현재 날씨: {weather}
+    오늘 등록된 구글 캘린더 일정:
     {cal_str}
 
-    규칙:
-    - 오늘 날씨와 오늘 예정된 일정을 자연스럽게 묶어서 브리핑해 주세요.
-    - 활기차고 정중한 한국어 2~3문장 이내로 작성하세요.
-    - JSON 출력: {{"speech": "..."}}
+    요청사항:
+    1. 오늘 날씨 정보를 간결하게 안내하세요.
+    2. 오늘 등록된 일정({cal_str})의 시간과 내용을 반드시 직접 언급하며 브리핑하세요. 일정이 없다면 일정이 없다고 하세요.
+    3. 정중하고 활기찬 한국어 2~3문장으로 작성하세요.
+    
+    반드시 아래 JSON 형식으로만 응답하세요:
+    {{"speech": "안내 멘트 내용"}}
     """
     res = call_gemini(prompt)
-    speech = res.get("speech") if res else f"좋은 아침입니다. {weather}. 오늘 하루도 계획된 일정을 차근차근 진행해 보세요."
+    if res and res.get("speech"):
+        speech = res.get("speech")
+    else:
+        speech = f"좋은 아침입니다. {weather}. {fallback_cal} 오늘도 힘찬 하루 보내세요."
+
     st.session_state.speech_text = speech
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
@@ -455,25 +464,35 @@ def trigger_evening_recap():
     
     if tomorrow_events:
         cal_str = "\n".join([f"- {ev}" for ev in tomorrow_events])
+        events_summary = ", ".join(tomorrow_events)
+        fallback_cal = f"내일 예정된 주요 일정은 {events_summary}입니다."
     else:
         cal_str = "내일 예정된 주요 일정이 없습니다."
+        fallback_cal = "내일 예정된 특별한 일정은 없습니다."
         
     memo_str = "\n".join(st.session_state.daily_logs[-3:]) or "기록된 특별 메모 없음"
     
     prompt = f"""
-    당신은 자비스와 같은 상시 비서 에이전트입니다.
+    당신은 자비스와 같은 인공지능 개인 비서입니다.
     [오늘 축적된 메모]:
     {memo_str}
     [내일 예정된 구글 캘린더 일정]:
     {cal_str}
 
-    규칙:
-    - 오늘 하루의 노고를 위로하고, '내일 예정된 일정'을 미리 짚어주어 내일을 편안하게 대비할 수 있도록 안내하세요.
-    - 차분하고 정중한 한국어 2~3문장 이내로 작성하세요.
-    - JSON 출력: {{"speech": "..."}}
+    요청사항:
+    1. 오늘 하루의 노고를 위로하세요.
+    2. 내일 예정된 구글 캘린더 일정({cal_str})을 미리 짚어주어 내일을 편안하게 대비할 수 있도록 안내하세요.
+    3. 차분하고 정중한 한국어 2~3문장 이내로 작성하세요.
+    
+    반드시 아래 JSON 형식으로만 응답하세요:
+    {{"speech": "안내 멘트 내용"}}
     """
     res = call_gemini(prompt)
-    speech = res.get("speech") if res else "오늘 하루도 수고 많으셨습니다. 내일 예정된 일정을 위해 편안한 밤 보내세요."
+    if res and res.get("speech"):
+        speech = res.get("speech")
+    else:
+        speech = f"오늘 하루도 정말 수고 많으셨습니다. {fallback_cal} 편안한 밤 보내세요."
+
     st.session_state.speech_text = speech
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
