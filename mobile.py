@@ -4,7 +4,6 @@ import io
 import json
 import os
 import time
-import uuid
 import requests
 from google import genai
 from google.genai import types
@@ -57,7 +56,6 @@ defaults = {
     "is_speaking": False,
     "speech_text": "",
     "audio_b64": "",
-    "silent_alert": "",
     "app_mode": "일상 라이프 케어",
     "mode_manual_override": False,
     "daily_logs": [],
@@ -65,6 +63,7 @@ defaults = {
     "cal_debug_err": "초기화 대기 중",
     "last_processed_payload": "",
     "speaking_finished_time": 0.0,
+    "vibrate_trigger": False,
 }
 for k, v in defaults.items():
     if k not in st.session_state:
@@ -171,10 +170,17 @@ def add_event_to_google_calendar(summary: str, iso_start_time: str, duration_hou
     if not service:
         return False
     try:
-        start_dt = datetime.datetime.fromisoformat(iso_start_time)
+        clean_iso = iso_start_time.replace("Z", "").strip()
+        if "+" in clean_iso:
+            base_iso = clean_iso.split("+")[0]
+        else:
+            base_iso = clean_iso
+            
+        start_dt = datetime.datetime.fromisoformat(base_iso)
         if start_dt.tzinfo is None:
             start_dt = start_dt.replace(tzinfo=KST)
         end_dt = start_dt + datetime.timedelta(hours=duration_hours)
+
         event = {
             'summary': summary,
             'description': '앰비언트 비서 음성 대화 자동 포착 일정',
@@ -191,11 +197,12 @@ def add_event_to_google_calendar(summary: str, iso_start_time: str, duration_hou
         service.events().insert(calendarId=TARGET_CALENDAR_ID, body=event).execute()
         return True
     except Exception as e:
-        st.session_state["cal_debug_err"] = f"일정 추가 실패: {str(e)}"
+        err_msg = str(e)
+        st.session_state["cal_debug_err"] = f"일정 추가 실패: {err_msg}"
         return False
 
 # ==========================================
-# 🌌 CSS 스타일 (버튼 없는 순수 오라클)
+# 🌌 CSS 스타일 (순수 미니멀)
 # ==========================================
 st.markdown(
     """
@@ -249,12 +256,6 @@ html, body, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
     padding: 0 20px;
     line-height: 1.6;
 }
-.silent-banner {
-    text-align: center;
-    color: #f472b6;
-    font-size: 0.82rem;
-    margin-top: 12px;
-}
 
 [data-testid="stExpander"] {
     background-color: transparent !important;
@@ -278,7 +279,6 @@ details > summary::-webkit-details-marker {
     width: 100%;
 }
 
-/* 히든 통신 브릿지 완전 은닉 */
 div[data-testid="stTextInput"] {
     display: none !important;
 }
@@ -299,7 +299,7 @@ def call_gemini(prompt: str, system_instruction=None) -> dict:
         return None
     config = {
         "response_mime_type": "application/json",
-        "temperature": 0.3
+        "temperature": 0.2
     }
     if system_instruction:
         config["system_instruction"] = system_instruction
@@ -315,7 +315,7 @@ def call_gemini(prompt: str, system_instruction=None) -> dict:
         print(f"[Gemini 호출 예외]: {e}")
         return None
 
-# ☀️ 모닝 브리핑
+# ☀️ 모닝 브리핑 (음성 출력 유지)
 def trigger_morning_briefing():
     today = get_kst_now().date()
     today_events = get_calendar_events_for_date(today)
@@ -337,7 +337,7 @@ def trigger_morning_briefing():
 
     요청사항:
     1. 오늘 날씨 정보를 간결하게 안내하세요.
-    2. 오늘 등록된 일정({cal_str})의 시간과 내용을 반드시 직접 언급하며 브리핑하세요. 일정이 없다면 일정이 없다고 하세요.
+    2. 오늘 등록된 일정({cal_str})의 시간과 내용을 반드시 직접 언급하며 브리핑하세요. 일정이 없다면 없다고 하세요.
     3. 정중하고 활기찬 한국어 2~3문장으로 작성하세요.
     
     반드시 아래 JSON 형식으로만 응답하세요:
@@ -353,7 +353,7 @@ def trigger_morning_briefing():
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
 
-# 🌙 데일리 리캡
+# 🌙 데일리 리캡 (음성 출력 유지)
 def trigger_evening_recap():
     tomorrow = get_kst_now().date() + datetime.timedelta(days=1)
     tomorrow_events = get_calendar_events_for_date(tomorrow)
@@ -393,48 +393,64 @@ def trigger_evening_recap():
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
 
-# 🎙️ 전체 음성 명령 처리기
+# 🎙️ 음성 분석기: 캘린더에 적힐 만한 일정만 진동 알림 + 일상 메모 누적
 def process_user_speech(user_text: str):
     cleaned = user_text.strip()
     if len(cleaned) < 2:
         return
 
-    # 1. 모닝 브리핑
+    # 1. 모닝 브리핑 트리거
     if any(k in cleaned for k in ["모닝 브리핑", "오늘 일정", "아침 브리핑", "날씨 알려줘", "일정 브리핑", "오늘 뭐 있어"]):
         trigger_morning_briefing()
         return
 
-    # 2. 데일리 리캡
+    # 2. 데일리 리캡 트리거
     if any(k in cleaned for k in ["데일리 리캡", "내일 일정", "저녁 리캡", "하루 정리", "내일 뭐 있어", "리캡"]):
         trigger_evening_recap()
         return
 
-    # 3. 일정 등록 또는 일반 메모 판단
-    now_str = get_kst_now().strftime("%Y-%m-%d %H:%M:%S")
+    # 3. 캘린더성 일정인지 엄격 판별
+    now_dt = get_kst_now()
+    now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+    
     prompt = f"""
-    현재 한국 일시: {now_str}
-    들려온 음성 대화: "{cleaned}"
-    규칙:
-    1. 만남, 약속, 회의, 시간 언급이 있으면 type="calendar", title 생성, ISO 8601 계산 (한국 시간대 기준)
-    2. 그 외에는 type="memo", title에 요약
-    출력 JSON: {{"type": "calendar"|"memo", "title": "...", "time": "...", "start_iso": "..."}}
+    현재 한국 기준 일시: {now_str} (연도: {now_dt.year})
+    들려온 대화: "{cleaned}"
+
+    판단 기준:
+    1. '만남, 약속, 회의, 진료, 마감, 특정 시간대의 할 일'처럼 [실제 캘린더 일정으로 등록할 만한 구체적인 내용]인 경우에만 type="calendar"로 분류하세요.
+       - start_iso는 반드시 'YYYY-MM-DDTHH:MM:SS+09:00' 형태로 계산하세요.
+       - time에는 읽기 쉬운 시간(예: '내일 14:00', '10/30 저녁 7시')을 작성하세요.
+       - title에는 일정 요약을 작성하세요.
+    2. 그 외의 단순 혼잣말, 일상 잡담, 생각, 의문문 등 캘린더에 등록할 가치가 없는 대화는 type="ignore"로 분류하세요.
+
+    출력 JSON:
+    {{"type": "calendar"|"ignore", "title": "일정 요약", "time": "시간 표시", "start_iso": "..."}}
     """
     res = call_gemini(prompt)
     if not res:
         return
 
-    if res.get("type") == "calendar" and res.get("time"):
-        st.session_state.calendar_events.append({"time": res.get("time"), "title": res.get("title")})
-        iso_str = res.get("start_iso")
+    # 캘린더에 적힐 만한 일정만 포착된 경우
+    if res.get("type") == "calendar" and res.get("title"):
+        title = res.get("title")
+        time_display = res.get("time", "지정 시간")
+        iso_str = res.get("start_iso", "")
+        
+        success = False
         if iso_str:
-            add_event_to_google_calendar(res.get("title"), iso_str)
-        confirm_speech = f"네, {res.get('time')} {res.get('title')} 일정을 캘린더에 등록했습니다."
-        st.session_state.speech_text = confirm_speech
-        st.session_state.audio_b64 = create_audio_b64(confirm_speech)
-        st.session_state.is_speaking = True
-    else:
-        st.session_state.daily_logs.append(f"[{get_kst_now().strftime('%H:%M')}] {res.get('title', cleaned)}")
-        st.session_state.silent_alert = "📝 일상 메모가 기록되었습니다."
+            success = add_event_to_google_calendar(title, iso_str)
+        
+        time_tag = now_dt.strftime("%H:%M")
+        if success:
+            st.session_state.calendar_events.append({"time": time_display, "title": title})
+            # 일상 메모에만 조용히 저장
+            st.session_state.daily_logs.append(f"[{time_tag}] 📅 캘린더 등록: {title} ({time_display})")
+            # 📳 진동 알림 플래그 켜기
+            st.session_state.vibrate_trigger = True
+        else:
+            st.session_state.daily_logs.append(f"[{time_tag}] 📝 메모 보관: {title} ({time_display})")
+            st.session_state.vibrate_trigger = True
 
 # ==========================================
 # 🌌 별빛 오라클 캔버스
@@ -551,31 +567,39 @@ st.markdown(
 )
 
 # ==========================================
-# 🗣️ 음성 출력 및 반복 루프 완벽 차단 로직
+# 📳 스마트폰 진동 알림 엔진
+# ==========================================
+if st.session_state.vibrate_trigger:
+    vibrate_js = """
+    <script>
+        if ("vibrate" in navigator) {
+            navigator.vibrate([200, 100, 200]);
+        }
+    </script>
+    """
+    components.html(vibrate_js, height=0, width=0)
+    st.session_state.vibrate_trigger = False
+
+# ==========================================
+# 🗣️ 브리핑 음성 재생 로직
 # ==========================================
 if st.session_state.is_speaking and st.session_state.audio_b64:
     st.markdown(f'<div class="speech-sub">🗣️ "{st.session_state.speech_text}"</div>', unsafe_allow_html=True)
     audio_tag = f'<audio autoplay style="display:none;"><source src="data:audio/mp3;base64,{st.session_state.audio_b64}" type="audio/mp3"></audio>'
     st.markdown(audio_tag, unsafe_allow_html=True)
     
-    # 음성 길이만큼만 지연
     text_len = len(st.session_state.speech_text)
     safe_duration = max(2.2, (text_len * 0.21) + 1.2)
     time.sleep(safe_duration)
     
-    # ⚡ 1회 재생 후 상태를 완전히 초기화하여 무한 반복 원천 차단
     st.session_state.is_speaking = False
     st.session_state.speech_text = ""
     st.session_state.audio_b64 = ""
     st.session_state.speaking_finished_time = time.time()
     st.rerun()
 
-if st.session_state.silent_alert:
-    st.markdown(f'<div class="silent-banner">{st.session_state.silent_alert}</div>', unsafe_allow_html=True)
-    st.session_state.silent_alert = ""
-
 # ==========================================
-# 🎙️ 무인 상시 청취 엔진 (버튼 없이 자동 시작)
+# 🎙️ 무인 상시 청취 엔진
 # ==========================================
 is_speaking_js = "true" if st.session_state.is_speaking else "false"
 
@@ -587,7 +611,6 @@ continuous_headless_voice_js = f"""
     const isSpeaking = {is_speaking_js};
 
     function sendPayloadToStreamlit(text) {{
-        // 고유 타임스탬프와 함께 전송하여 중복 트리거 방지
         const payload = Date.now() + "|||" + text;
         const inputField = window.parent.document.querySelector('input[aria-label="hidden_voice_carrier"]');
         if (!inputField) return;
@@ -600,7 +623,7 @@ continuous_headless_voice_js = f"""
     }}
 
     function startListening() {{
-        if (isSpeaking) return; // 비서가 말할 때는 자기 목소리 듣지 않음
+        if (isSpeaking) return;
 
         if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {{
             const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -639,14 +662,13 @@ continuous_headless_voice_js = f"""
         }}
     }}
 
-    // 화면 로드 즉시 무인 상시 청취 시작
     setTimeout(startListening, 300);
 </script>
 """
 components.html(continuous_headless_voice_js, height=0, width=0)
 
 # ==========================================
-# 🔒 단일 통신 브릿지 (중복 무한 반복 차단)
+# 🔒 단일 통신 브릿지
 # ==========================================
 hidden_voice_data = st.text_input(
     "hidden_voice_carrier",
@@ -654,18 +676,15 @@ hidden_voice_data = st.text_input(
     label_visibility="collapsed"
 )
 
-# 새로운 음성이 들어왔고, 말하는 중이 아니며, 비서가 말을 끝낸 직후(1.5초 쿨타임)가 아닐 때만 처리
 if hidden_voice_data and not st.session_state.is_speaking:
     if hidden_voice_data != st.session_state.last_processed_payload:
         st.session_state.last_processed_payload = hidden_voice_data
         
-        # 페이로드 분리 (타임스탬프|||음성텍스트)
         if "|||" in hidden_voice_data:
             _, real_text = hidden_voice_data.split("|||", 1)
         else:
             real_text = hidden_voice_data
             
-        # 비서 발화 종료 직후 1.5초 이내 잔여 에코는 무시
         if (time.time() - st.session_state.speaking_finished_time) > 1.5:
             process_user_speech(real_text)
             st.rerun()
@@ -717,7 +736,7 @@ with st.expander("⚙️ Controls & Sync Panel", expanded=False):
     
     st.markdown("**📝 축적된 일상 메모**")
     if st.session_state.daily_logs:
-        for log in st.session_state.daily_logs:
+        for log in reversed(st.session_state.daily_logs):
             st.write(f"- {log}")
     else:
-        st.caption("기록된 일상이 아직 없습니다.")
+        st.caption("기록된 일정이 아직 없습니다.")
