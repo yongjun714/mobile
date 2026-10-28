@@ -64,8 +64,8 @@ defaults = {
     "speaking_finished_time": 0.0,
     "vibrate_trigger": False,
     "voice_debug_log": "음성 대기 중",
-    "alarm_set_seconds": 0,
-    "alarm_label": "",
+    "timer_target_epoch": 0,
+    "alarm_badge_str": "",
     "stop_alarm_trigger": False,
 }
 for k, v in defaults.items():
@@ -98,7 +98,7 @@ SERVICE_ACCOUNT_FILE = 'service_account.json'
 SCOPES = ['https://www.googleapis.com/auth/calendar']
 
 # ==========================================
-# 📅 캘린더 연동 함수 (조회/등록/삭제)
+# 📅 캘린더 연동 함수
 # ==========================================
 @st.cache_resource(show_spinner=False)
 def get_cached_calendar_service():
@@ -201,7 +201,7 @@ def delete_event_from_google_calendar(event_id: str):
         return False
 
 # ==========================================
-# 🤖 Gemini API 호출 (3.x 세대 폴백)
+# 🤖 Gemini API 호출
 # ==========================================
 def call_gemini(prompt: str) -> dict:
     if not client:
@@ -262,10 +262,10 @@ def trigger_evening_recap():
     prompt = f"""
     내일 일정: {fallback_cal}
     요청사항:
-    1. 오늘 하루 동안의 노고를 진심으로 격려하세요.
-    2. 내일 예정된 주요 일정을 차분하게 안내하세요.
-    3. '오늘 하루도 정말 고생 많으셨습니다. 내일을 위해 편안한 밤 보내세요.'와 같이 따뜻한 마무리 인사로 끝맺으세요.
-    4. 총 2~3문장 이내의 단정하고 포근한 한국어로 작성하세요.
+    1. 오늘 하루 노고를 격려하세요.
+    2. 내일 일정을 안내하세요.
+    3. 따뜻한 마무리 인사로 끝맺으세요.
+    4. 총 2~3문장 이내 한국어로 작성하세요.
     JSON: {{"speech": "..."}}
     """
     res = call_gemini(prompt)
@@ -280,26 +280,28 @@ def process_user_speech(user_text: str):
         return
     st.session_state["voice_debug_log"] = f"입력: '{cleaned}'"
 
-    # 1. 알람 끄기 / 중지 명령
-    if any(k in cleaned for k in ["알람 꺼", "알람꺼", "알람 멈춰", "타이머 꺼", "알람 중지", "스톱", "그만", "꺼줘"]):
+    # 1. 알람 끄기 / 타이머 취소 명령
+    if any(k in cleaned for k in ["알람 꺼", "알람꺼", "알람 멈춰", "타이머 꺼", "타이머 취소", "알람 중지", "스톱", "그만", "꺼줘"]):
         st.session_state.stop_alarm_trigger = True
-        st.session_state["voice_debug_log"] += " -> 알람 중지 완료"
+        st.session_state.timer_target_epoch = 0
+        st.session_state.alarm_badge_str = ""
+        st.session_state["voice_debug_log"] += " -> 알람/타이머 해제"
         st.rerun()
         return
 
-    # 2. 브리핑 키워드 매칭
+    # 2. 브리핑 키워드
     if any(k in cleaned for k in ["모닝 브리핑", "오늘 일정", "오늘일정", "아침 브리핑", "날씨 알려줘", "일정 브리핑", "오늘 뭐 있어"]):
         trigger_morning_briefing()
         st.rerun()
         return
 
-    # 3. 리캡 키워드 매칭
+    # 3. 리캡 키워드
     if any(k in cleaned for k in ["데일리 리캡", "내일 일정", "내일일정", "저녁 리캡", "하루 정리", "내일 뭐 있어", "리캡"]):
         trigger_evening_recap()
         st.rerun()
         return
 
-    # 4. 일정 취소/삭제 명령 판별
+    # 4. 일정 취소/삭제 명령
     delete_keywords = ["취소", "삭제", "없애", "지워", "빼줘"]
     if any(k in cleaned for k in delete_keywords) and not any(t in cleaned for t in ["타이머", "알람"]):
         raw_events = get_calendar_events_raw(days_ahead=7)
@@ -309,11 +311,9 @@ def process_user_speech(user_text: str):
                 for ev in raw_events
             ]
             del_prompt = f"""
-            사용자가 일정 취소/삭제를 요청했습니다: "{cleaned}"
-            현재 등록된 일정 목록: {json.dumps(events_candidates, ensure_ascii=False)}
-
-            요청한 일정과 가장 일치하는 일정의 id와 summary를 찾아 아래 JSON으로 반환하세요.
-            일치하는 일정이 없으면 id를 null로 반환하세요.
+            일정 취소/삭제 요청: "{cleaned}"
+            목록: {json.dumps(events_candidates, ensure_ascii=False)}
+            일치하는 일정 id와 summary 반환:
             JSON: {{"id": "이벤트ID 또는 null", "summary": "일정 이름"}}
             """
             del_res = call_gemini(del_prompt)
@@ -328,7 +328,7 @@ def process_user_speech(user_text: str):
                     st.rerun()
                     return
 
-    # 5. 타이머 / 알람 설정 및 캘린더 판별
+    # 5. 타이머 / 알람 / 캘린더 판별
     now_dt = get_kst_now()
     now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -338,16 +338,16 @@ def process_user_speech(user_text: str):
 
     지침:
     1. '타이머' 또는 'X분/초 뒤에 알려줘' 요청이면 type="timer"로 설정하고 seconds에 총 대기 초(integer)를 계산하세요.
-    2. '알람' 또는 'X시에 깨워줘' 요청이면 type="alarm"으로 설정하고 목표 시각(시, 분)까지 남은 초(integer)를 seconds에 넣으세요.
+    2. '알람' 또는 'X시에 깨워줘' 요청이면 type="alarm"으로 설정하고 목표 시각(시, 분)까지 남은 초(integer)를 seconds에 넣으세요. time_str에는 '07:00' 형태로 표기하세요.
     3. 회의, 미팅, 약속, 캘린더 일정 추가 요청이면 type="calendar"로 설정하세요.
     4. 잡담은 type="ignore"
 
     JSON 형식:
     {{
         "type": "timer"|"alarm"|"calendar"|"ignore",
-        "title": "일정/알람 라벨",
+        "title": "라벨",
         "seconds": 0,
-        "time_str": "시간 표기 (예: 내일 15:00 또는 3분 뒤)",
+        "time_str": "시간 표기 (예: 03:00 또는 07:30)",
         "year": {now_dt.year},
         "month": 1~12,
         "day": 1~31,
@@ -362,22 +362,32 @@ def process_user_speech(user_text: str):
 
     req_type = res.get("type")
 
-    # 타이머 또는 알람 트리거
-    if req_type in ["timer", "alarm"] and res.get("seconds", 0) > 0:
+    # 타이머 설정 시 (중심 텍스트 카운트다운 트리거)
+    if req_type == "timer" and res.get("seconds", 0) > 0:
         sec = int(res.get("seconds"))
-        label = res.get("title", "알람")
-        time_display = res.get("time_str", f"{sec}초 뒤")
-        st.session_state.alarm_set_seconds = sec
-        st.session_state.alarm_label = label
+        st.session_state.timer_target_epoch = time.time() + sec
+        time_display = res.get("time_str", f"{sec}초")
         now_tag = now_dt.strftime("%H:%M")
-        icon = "⏳" if req_type == "timer" else "⏰"
-        st.session_state.daily_logs.append(f"[{now_tag}] {icon} {label} 설정: {time_display}")
+        st.session_state.daily_logs.append(f"[{now_tag}] ⏳ 타이머 설정: {time_display} 카운트다운")
         st.session_state.vibrate_trigger = True
-        st.session_state["voice_debug_log"] += f" -> {label} 설정 ({sec}초)"
+        st.session_state["voice_debug_log"] += f" -> 타이머 작동 ({sec}초)"
         st.rerun()
         return
 
-    # 캘린더 등록 트리거
+    # 알람 설정 시 (상단 뱃지 트리거)
+    if req_type == "alarm" and res.get("seconds", 0) > 0:
+        sec = int(res.get("seconds"))
+        time_badge = res.get("time_str", "알람")
+        st.session_state.timer_target_epoch = time.time() + sec
+        st.session_state.alarm_badge_str = time_badge
+        now_tag = now_dt.strftime("%H:%M")
+        st.session_state.daily_logs.append(f"[{now_tag}] ⏰ 알람 설정: {time_badge}")
+        st.session_state.vibrate_trigger = True
+        st.session_state["voice_debug_log"] += f" -> 알람 작동 ({time_badge})"
+        st.rerun()
+        return
+
+    # 캘린더 등록
     if req_type == "calendar" and res.get("title"):
         title = res.get("title", "회의")
         time_display = res.get("time_str", "지정 시간")
@@ -406,7 +416,7 @@ def process_user_speech(user_text: str):
         st.rerun()
 
 # ==========================================
-# 🌌 UI 스타일링 (어두워짐 방지)
+# 🌌 UI 스타일링
 # ==========================================
 st.markdown(
     """
@@ -480,8 +490,10 @@ div[data-testid="stTextInput"] { display: none !important; }
 
 is_active_js = "true" if st.session_state.is_speaking else "false"
 is_processing_js = "true" if st.session_state.is_processing else "false"
+timer_target = st.session_state.timer_target_epoch
+alarm_badge = st.session_state.alarm_badge_str
 
-# 🌌 딜레이/처리 시 중심 응집(Convergence) 원형 스파클 캔버스
+# 🌌 타이머 카운트다운 & 알람 뱃지 통합 원형 스파클 캔버스
 star_wave_canvas_html = f"""
 <div style="display: flex; justify-content: center; align-items: center; width: 100%; height: 240px; position: relative;">
     <canvas id="starWaveCanvas" width="240" height="240" style="background: transparent;"></canvas>
@@ -492,6 +504,8 @@ star_wave_canvas_html = f"""
     const ctx = canvas.getContext('2d');
     let isSpeaking = {is_active_js};
     let isProcessing = {is_processing_js};
+    let timerTargetEpoch = {timer_target};
+    let alarmBadgeStr = "{alarm_badge}";
 
     const numPoints = 85; 
     let currentBaseRadius = 78;
@@ -522,6 +536,7 @@ star_wave_canvas_html = f"""
         ctx.save();
         ctx.translate(cx, cy);
         
+        // 중심 코어 글로우
         let coreGlow = "rgba(254, 240, 138, 0.25)";
         let glowRadius = 45;
         if (isProcessing) {{
@@ -540,32 +555,53 @@ star_wave_canvas_html = f"""
         ctx.arc(0, 0, glowRadius, 0, Math.PI * 2);
         ctx.fill();
 
-        let beamColor = "rgba(255, 255, 255, 0.85)";
-        let beamLen = 16;
-        let beamThickness = 1.2;
-        if (isProcessing) {{
-            beamColor = "rgba(192, 132, 252, 0.95)";
-            beamLen = 10;
-            beamThickness = 1.5;
-        }} else if (isSpeaking) {{
-            beamColor = "rgba(244, 114, 182, 0.95)";
-            beamLen = 22;
-            beamThickness = 1.8;
+        // 십자 빔 (타이머가 돌 때는 숫자에 집중되도록 페이드)
+        const nowSec = Date.now() / 1000;
+        const hasTimer = timerTargetEpoch > nowSec;
+        
+        if (!hasTimer) {{
+            let beamColor = isProcessing ? "rgba(192, 132, 252, 0.95)" : (isSpeaking ? "rgba(244, 114, 182, 0.95)" : "rgba(255, 255, 255, 0.85)");
+            let beamLen = isProcessing ? 10 : (isSpeaking ? 22 : 16);
+            ctx.strokeStyle = beamColor;
+            ctx.lineWidth = isProcessing ? 1.5 : (isSpeaking ? 1.8 : 1.2);
+            ctx.beginPath();
+            ctx.moveTo(-beamLen, 0); ctx.lineTo(beamLen, 0);
+            ctx.moveTo(0, -beamLen); ctx.lineTo(0, beamLen);
+            ctx.stroke();
+
+            ctx.fillStyle = "#ffffff";
+            ctx.beginPath();
+            ctx.arc(0, 0, isSpeaking ? 3.5 : (isProcessing ? 2.0 : 2.5), 0, Math.PI * 2);
+            ctx.fill();
+        }} else {{
+            // ⏳ 타이머 중심 카운트다운 텍스트 드로잉
+            const remaining = Math.max(0, Math.ceil(timerTargetEpoch - nowSec));
+            const m = Math.floor(remaining / 60);
+            const s = remaining % 60;
+            const timeText = String(m).padStart(2, '0') + ":" + String(s).padStart(2, '0');
+
+            ctx.font = "600 20px -apple-system, BlinkMacSystemFont, sans-serif";
+            ctx.fillStyle = "#ffffff";
+            ctx.shadowColor = "#fef08a";
+            ctx.shadowBlur = 8;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(timeText, 0, 1);
+            ctx.shadowBlur = 0;
         }}
 
-        ctx.strokeStyle = beamColor;
-        ctx.lineWidth = beamThickness;
-        ctx.beginPath();
-        ctx.moveTo(-beamLen, 0); ctx.lineTo(beamLen, 0);
-        ctx.moveTo(0, -beamLen); ctx.lineTo(0, beamLen);
-        ctx.stroke();
+        // ⏰ 상단 알람 뱃지 드로잉 (알람이 설정된 경우)
+        if (alarmBadgeStr && alarmBadgeStr.length > 0) {{
+            ctx.font = "500 11px -apple-system, BlinkMacSystemFont, sans-serif";
+            ctx.fillStyle = "rgba(192, 132, 252, 0.9)";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText("⏰ " + alarmBadgeStr, 0, -48);
+        }}
 
-        ctx.fillStyle = "#ffffff";
-        ctx.beginPath();
-        ctx.arc(0, 0, isSpeaking ? 3.5 : (isProcessing ? 2.0 : 2.5), 0, Math.PI * 2);
-        ctx.fill();
         ctx.restore();
 
+        // 흩날리는 별무리 파티클
         particles.forEach((p) => {{
             const waveAmp = isProcessing ? 4 : (isSpeaking ? 20 : 6);
             const wave = Math.sin(p.baseAngle * 4 + angleOffset * p.freq + p.phase) * waveAmp;
@@ -605,7 +641,6 @@ star_wave_canvas_html = f"""
 </script>
 """
 
-# 상태 텍스트
 if st.session_state.is_speaking:
     status_text = "개입 안내 전달 중"
     status_class = "ambient-status status-active"
@@ -625,17 +660,15 @@ st.markdown(
     unsafe_allow_html=True
 )
 
-# 스마트폰 햅틱 진동 피드백
 if st.session_state.vibrate_trigger:
     components.html("<script>if ('vibrate' in navigator) navigator.vibrate([200, 100, 200]);</script>", height=0, width=0)
     st.session_state.vibrate_trigger = False
 
 # ==========================================
-# ⏰ 브라우저 실시간 알람 & 타이머 웹 오디오 엔진
+# ⏰ 웹 오디오 알람/타이머 사운드 엔진
 # ==========================================
-alarm_seconds = st.session_state.alarm_set_seconds
-alarm_title = st.session_state.alarm_label
 stop_alarm_js = "true" if st.session_state.stop_alarm_trigger else "false"
+target_epoch = st.session_state.timer_target_epoch
 
 alarm_timer_js = f"""
 <script>
@@ -675,7 +708,9 @@ alarm_timer_js = f"""
         }}
     }}
 
-    if ({alarm_seconds} > 0) {{
+    const targetSec = {target_epoch};
+    if (targetSec > 0) {{
+        const delayMs = Math.max(0, (targetSec * 1000) - Date.now());
         setTimeout(() => {{
             playChimeBeep();
             window.activeAlarmInterval = setInterval(playChimeBeep, 2500);
@@ -685,20 +720,17 @@ alarm_timer_js = f"""
                     window.activeAlarmInterval = null;
                 }}
             }}, 30000);
-        }}, {alarm_seconds} * 1000);
+        }}, delayMs);
     }}
 </script>
 """
 components.html(alarm_timer_js, height=0, width=0)
 
-if st.session_state.alarm_set_seconds > 0:
-    st.session_state.alarm_set_seconds = 0
-    st.session_state.alarm_label = ""
 if st.session_state.stop_alarm_trigger:
     st.session_state.stop_alarm_trigger = False
 
 # ==========================================
-# 🔊 브라우저 자동 재생 차단 해제형 오디오 플레이어
+# 🔊 오디오 플레이어
 # ==========================================
 if st.session_state.is_speaking and st.session_state.audio_b64:
     st.markdown(f'<div class="speech-sub">🗣️ "{st.session_state.speech_text}"</div>', unsafe_allow_html=True)
@@ -726,7 +758,7 @@ if st.session_state.is_speaking and st.session_state.audio_b64:
     st.rerun()
 
 # ==========================================
-# 🎙️ 무인 상시 청취 엔진
+# 🎙️ 상시 청취 엔진
 # ==========================================
 is_speaking_js = "true" if st.session_state.is_speaking else "false"
 continuous_headless_voice_js = f"""
@@ -801,7 +833,7 @@ if hidden_voice_data and not st.session_state.is_speaking:
             st.session_state.is_processing = False
 
 # ==========================================
-# ⚙️ 서랍 모니터링 패널 (상태 확인 전용)
+# ⚙️ 서랍 모니터링 패널
 # ==========================================
 st.write("<div style='height: 20px;'></div>", unsafe_allow_html=True)
 with st.expander("⚙️ Controls & Sync Panel", expanded=False):
