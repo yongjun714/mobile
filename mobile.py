@@ -755,16 +755,36 @@ continuous_voice_js = """
 components.html(continuous_voice_js, height=45)
 
 # 음성 수신용 히든 필드
+if "last_processed_voice" not in st.session_state:
+    st.session_state.last_processed_voice = ""
+
 hidden_voice_data = st.text_input(
     "hidden_voice_carrier",
     key="hidden_voice_carrier",
     label_visibility="collapsed"
 )
 if hidden_voice_data and not st.session_state.is_speaking:
-    user_speech_text = hidden_voice_data
-    st.session_state["hidden_voice_carrier"] = ""
-    process_user_speech(user_speech_text)
-    st.rerun()
+    if hidden_voice_data != st.session_state.last_processed_voice:
+        st.session_state.last_processed_voice = hidden_voice_data
+        process_user_speech(hidden_voice_data)
+        st.rerun()
+
+if "last_processed_vision" not in st.session_state:
+    st.session_state.last_processed_vision = ""
+
+hidden_vision_data = st.text_input(
+    "hidden_vision_carrier",
+    key="hidden_vision_carrier",
+    label_visibility="collapsed"
+)
+if hidden_vision_data and not st.session_state.is_speaking:
+    if hidden_vision_data != st.session_state.last_processed_vision:
+        st.session_state.last_processed_vision = hidden_vision_data
+        try:
+            raw_bytes = base64.b64decode(hidden_vision_data)
+            analyze_vision_and_speak(raw_bytes)
+        except Exception:
+            pass
 
 hidden_vision_data = st.text_input(
     "hidden_vision_carrier",
