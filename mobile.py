@@ -64,6 +64,7 @@ defaults = {
     "last_processed_payload": "",
     "speaking_finished_time": 0.0,
     "vibrate_trigger": False,
+    "voice_debug_log": "아직 입력된 음성 없음",
 }
 for k, v in defaults.items():
     if k not in st.session_state:
@@ -165,18 +166,12 @@ def get_calendar_events_for_date(target_date: datetime.date):
         st.session_state["cal_debug_err"] = f"API 오류: {err_msg}"
         return []
 
-def add_event_to_google_calendar(summary: str, iso_start_time: str, duration_hours: int = 1):
+def add_event_to_google_calendar(summary: str, start_dt: datetime.datetime, duration_hours: int = 1):
     service = get_cached_calendar_service()
     if not service:
-        return False
+        st.session_state["cal_debug_err"] = "캘린더 서비스 미연결로 등록 실패"
+        return False, "서비스 객체 없음"
     try:
-        clean_iso = iso_start_time.replace("Z", "").strip()
-        if "+" in clean_iso:
-            base_iso = clean_iso.split("+")[0]
-        else:
-            base_iso = clean_iso
-            
-        start_dt = datetime.datetime.fromisoformat(base_iso)
         if start_dt.tzinfo is None:
             start_dt = start_dt.replace(tzinfo=KST)
         end_dt = start_dt + datetime.timedelta(hours=duration_hours)
@@ -194,15 +189,16 @@ def add_event_to_google_calendar(summary: str, iso_start_time: str, duration_hou
                 ],
             },
         }
-        service.events().insert(calendarId=TARGET_CALENDAR_ID, body=event).execute()
-        return True
+        res = service.events().insert(calendarId=TARGET_CALENDAR_ID, body=event).execute()
+        st.session_state["cal_debug_err"] = f"일정 등록 성공 (ID: {res.get('id', '')[:8]}...)"
+        return True, "성공"
     except Exception as e:
         err_msg = str(e)
-        st.session_state["cal_debug_err"] = f"일정 추가 실패: {err_msg}"
-        return False
+        st.session_state["cal_debug_err"] = f"일정 등록 API 실패: {err_msg}"
+        return False, err_msg
 
 # ==========================================
-# 🌌 CSS 스타일 (순수 미니멀)
+# 🌌 CSS 스타일
 # ==========================================
 st.markdown(
     """
@@ -294,28 +290,23 @@ def create_audio_b64(text: str) -> str:
     fp.seek(0)
     return base64.b64encode(fp.read()).decode()
 
-def call_gemini(prompt: str, system_instruction=None) -> dict:
+def call_gemini(prompt: str) -> dict:
     if not client:
         return None
-    config = {
-        "response_mime_type": "application/json",
-        "temperature": 0.2
-    }
-    if system_instruction:
-        config["system_instruction"] = system_instruction
-
     try:
         res = client.models.generate_content(
             model="gemini-2.5-flash",
             contents=[prompt],
-            config=config
+            config={
+                "response_mime_type": "application/json",
+                "temperature": 0.1
+            }
         )
         return json.loads(res.text)
     except Exception as e:
-        print(f"[Gemini 호출 예외]: {e}")
+        st.session_state["voice_debug_log"] = f"Gemini 파싱 오류: {e}"
         return None
 
-# ☀️ 모닝 브리핑
 def trigger_morning_briefing():
     today = get_kst_now().date()
     today_events = get_calendar_events_for_date(today)
@@ -330,127 +321,124 @@ def trigger_morning_briefing():
         
     weather = get_live_weather()
     prompt = f"""
-    당신은 자비스와 같은 인공지능 개인 비서입니다.
+    당신은 자비스와 같은 개인 비서입니다.
     현재 날씨: {weather}
-    오늘 등록된 구글 캘린더 일정:
-    {cal_str}
-
-    요청사항:
-    1. 오늘 날씨 정보를 간결하게 안내하세요.
-    2. 오늘 등록된 일정({cal_str})의 시간과 내용을 반드시 직접 언급하며 브리핑하세요. 일정이 없다면 없다고 하세요.
-    3. 정중하고 활기찬 한국어 2~3문장으로 작성하세요.
+    오늘 일정: {cal_str}
     
-    반드시 아래 JSON 형식으로만 응답하세요:
-    {{"speech": "안내 멘트 내용"}}
+    날씨와 일정을 정중하고 활기찬 한국어 2문장으로 안내하세요.
+    출력 JSON: {{"speech": "..."}}
     """
     res = call_gemini(prompt)
-    if res and res.get("speech"):
-        speech = res.get("speech")
-    else:
-        speech = f"좋은 아침입니다. {weather}. {fallback_cal} 오늘도 힘찬 하루 보내세요."
+    speech = res.get("speech") if (res and res.get("speech")) else f"좋은 아침입니다. {weather}. {fallback_cal} 힘찬 하루 보내세요."
 
     st.session_state.speech_text = speech
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
 
-# 🌙 데일리 리캡
 def trigger_evening_recap():
     tomorrow = get_kst_now().date() + datetime.timedelta(days=1)
     tomorrow_events = get_calendar_events_for_date(tomorrow)
     
     if tomorrow_events:
-        cal_str = "\n".join([f"- {ev}" for ev in tomorrow_events])
         events_summary = ", ".join(tomorrow_events)
         fallback_cal = f"내일 예정된 주요 일정은 {events_summary}입니다."
     else:
-        cal_str = "내일 예정된 주요 일정이 없습니다."
         fallback_cal = "내일 예정된 특별한 일정은 없습니다."
         
-    memo_str = "\n".join(st.session_state.daily_logs[-3:]) or "기록된 특별 메모 없음"
-    
+    memo_str = "\n".join(st.session_state.daily_logs[-3:]) or "기록된 메모 없음"
     prompt = f"""
-    당신은 자비스와 같은 인공지능 개인 비서입니다.
-    [오늘 축적된 메모]:
-    {memo_str}
-    [내일 예정된 구글 캘린더 일정]:
-    {cal_str}
-
-    요청사항:
-    1. 오늘 하루의 노고를 위로하세요.
-    2. 내일 예정된 구글 캘린더 일정({cal_str})을 미리 짚어주어 내일을 편안하게 대비할 수 있도록 안내하세요.
-    3. 차분하고 정중한 한국어 2~3문장 이내로 작성하세요.
+    당신은 자비스와 같은 개인 비서입니다.
+    오늘 메모: {memo_str}
+    내일 일정: {fallback_cal}
     
-    반드시 아래 JSON 형식으로만 응답하세요:
-    {{"speech": "안내 멘트 내용"}}
+    하루를 위로하고 내일 일정을 차분한 한국어 2문장으로 브리핑하세요.
+    출력 JSON: {{"speech": "..."}}
     """
     res = call_gemini(prompt)
-    if res and res.get("speech"):
-        speech = res.get("speech")
-    else:
-        speech = f"오늘 하루도 정말 수고 많으셨습니다. {fallback_cal} 편안한 밤 보내세요."
+    speech = res.get("speech") if (res and res.get("speech")) else f"오늘 하루도 수고 많으셨습니다. {fallback_cal} 편안한 밤 보내세요."
 
     st.session_state.speech_text = speech
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
 
-# 🎙️ 음성 분석기 (즉각 반영 및 st.rerun 보강)
+# 🎙️ 음성 분석기: 일정 파싱 및 등록 강화
 def process_user_speech(user_text: str):
     cleaned = user_text.strip()
     if len(cleaned) < 2:
         return
 
-    # 1. 모닝 브리핑 트리거
+    st.session_state["voice_debug_log"] = f"감지된 음성: '{cleaned}'"
+
+    # 1. 모닝 브리핑
     if any(k in cleaned for k in ["모닝 브리핑", "오늘 일정", "아침 브리핑", "날씨 알려줘", "일정 브리핑", "오늘 뭐 있어"]):
         trigger_morning_briefing()
         return
 
-    # 2. 데일리 리캡 트리거
+    # 2. 데일리 리캡
     if any(k in cleaned for k in ["데일리 리캡", "내일 일정", "저녁 리캡", "하루 정리", "내일 뭐 있어", "리캡"]):
         trigger_evening_recap()
         return
 
-    # 3. 캘린더성 일정 판별 및 등록
+    # 3. 캘린더 등록 분석
     now_dt = get_kst_now()
     now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
-    
+
     prompt = f"""
-    현재 한국 기준 일시: {now_str} (연도: {now_dt.year})
-    들려온 대화: "{cleaned}"
+    현재 기준 한국 시각: {now_str} (연도: {now_dt.year}, 요일: {now_dt.strftime('%A')})
+    사용자 음성: "{cleaned}"
 
     규칙:
-    1. '회의', '미팅', '약속', '일정', '스케줄' 또는 특정 시간/날짜가 포함된 모든 요청은 무조건 type="calendar"로 분류하세요.
-       - 구체적인 시간 언급이 없다면 현재 시각 기준 1시간 뒤 또는 당일 기본 시간대로 start_iso를 잡으세요.
-       - start_iso는 초 단위와 +09:00을 포함한 'YYYY-MM-DDTHH:MM:SS+09:00' 형태여야 합니다.
-       - time에는 '오늘 15:00', '내일 14:00' 등 간결한 시간을 적으세요.
-       - title에는 '회의', '팀 미팅' 등 일정 명칭을 작성하세요.
-    2. 일정과 전혀 관련 없는 일상 잡담이나 감탄사만 type="ignore"로 분류하세요.
+    1. '회의', '미팅', '약속', '일정', '스케줄' 단어가 있거나 날짜/시간 관련 언급이 있으면 type="calendar"로 판별하세요.
+    2. 시간이나 날짜가 생략된 경우(예: '회의 잡아줘')는 현재 시각({now_str})으로부터 1시간 뒤로 설정하세요.
+    3. 구체적인 날짜나 시간이 명시된 경우(예: '내일 오후 3시 회의') 그에 맞추어 연, 월, 일, 시, 분을 정밀하게 추출하세요.
+    4. 연, 월, 일, 시, 분을 정수로 각각 분리해 출력하세요.
 
-    출력 JSON:
-    {{"type": "calendar"|"ignore", "title": "일정 요약", "time": "시간 표시", "start_iso": "YYYY-MM-DDTHH:MM:SS+09:00"}}
+    출력 JSON 형식:
+    {{
+        "type": "calendar"|"ignore",
+        "title": "일정 이름",
+        "time_str": "사용자 확인용 시간 표기 (예: 오늘 15:00)",
+        "year": {now_dt.year},
+        "month": 1~12,
+        "day": 1~31,
+        "hour": 0~23,
+        "minute": 0~59
+    }}
     """
     res = call_gemini(prompt)
     if not res:
+        st.session_state["voice_debug_log"] += " -> Gemini 응답 없음"
         return
 
-    time_tag = now_dt.strftime("%H:%M")
-    
+    st.session_state["voice_debug_log"] += f" -> 분석결과: {res}"
+
     if res.get("type") == "calendar" and res.get("title"):
-        title = res.get("title")
-        time_display = res.get("time", "지정 시간")
-        iso_str = res.get("start_iso", "")
-        
-        success = False
-        if iso_str:
-            success = add_event_to_google_calendar(title, iso_str)
-        
+        title = res.get("title", "회의")
+        time_display = res.get("time_str", "지정 시간")
+
+        # 안전한 datetime 객체 생성 (포맷 파싱 에러 방지)
+        try:
+            year = int(res.get("year", now_dt.year))
+            month = int(res.get("month", now_dt.month))
+            day = int(res.get("day", now_dt.day))
+            hour = int(res.get("hour", (now_dt.hour + 1) % 24))
+            minute = int(res.get("minute", 0))
+            target_dt = datetime.datetime(year, month, day, hour, minute, 0, tzinfo=KST)
+        except Exception:
+            target_dt = now_dt + datetime.timedelta(hours=1)
+
+        success, detail = add_event_to_google_calendar(title, target_dt)
+        time_tag = now_dt.strftime("%H:%M")
+
         if success:
             st.session_state.calendar_events.append({"time": time_display, "title": title})
             st.session_state.daily_logs.append(f"[{time_tag}] 📅 캘린더 등록: {title} ({time_display})")
             st.session_state.vibrate_trigger = True
+            st.session_state["voice_debug_log"] += f" -> 캘린더 등록 성공"
         else:
-            st.session_state.daily_logs.append(f"[{time_tag}] 📝 메모 보관: {title} ({time_display})")
-            st.session_state.vibrate_trigger = True
-        
+            st.session_state.daily_logs.append(f"[{time_tag}] ⚠️ 등록실패({detail}): {title} ({time_display})")
+            st.session_state["voice_debug_log"] += f" -> 등록 실패: {detail}"
+
         st.rerun()
 
 # ==========================================
@@ -567,9 +555,7 @@ st.markdown(
     unsafe_allow_html=True
 )
 
-# ==========================================
-# 📳 스마트폰 진동 알림 엔진
-# ==========================================
+# 스마트폰 진동 알림
 if st.session_state.vibrate_trigger:
     vibrate_js = """
     <script>
@@ -581,9 +567,7 @@ if st.session_state.vibrate_trigger:
     components.html(vibrate_js, height=0, width=0)
     st.session_state.vibrate_trigger = False
 
-# ==========================================
-# 🗣️ 브리핑 음성 재생 로직
-# ==========================================
+# 브리핑 음성 재생 로직
 if st.session_state.is_speaking and st.session_state.audio_b64:
     st.markdown(f'<div class="speech-sub">🗣️ "{st.session_state.speech_text}"</div>', unsafe_allow_html=True)
     audio_tag = f'<audio autoplay style="display:none;"><source src="data:audio/mp3;base64,{st.session_state.audio_b64}" type="audio/mp3"></audio>'
@@ -599,9 +583,7 @@ if st.session_state.is_speaking and st.session_state.audio_b64:
     st.session_state.speaking_finished_time = time.time()
     st.rerun()
 
-# ==========================================
-# 🎙️ 무인 상시 청취 엔진
-# ==========================================
+# 무인 상시 청취 엔진
 is_speaking_js = "true" if st.session_state.is_speaking else "false"
 
 continuous_headless_voice_js = f"""
@@ -668,9 +650,7 @@ continuous_headless_voice_js = f"""
 """
 components.html(continuous_headless_voice_js, height=0, width=0)
 
-# ==========================================
-# 🔒 단일 통신 브릿지
-# ==========================================
+# 통신 브릿지
 hidden_voice_data = st.text_input(
     "hidden_voice_carrier",
     key="hidden_voice_carrier",
@@ -689,9 +669,7 @@ if hidden_voice_data and not st.session_state.is_speaking:
         if (time.time() - st.session_state.speaking_finished_time) > 1.5:
             process_user_speech(real_text)
 
-# ==========================================
-# ⚙️ 서랍 제어 패널
-# ==========================================
+# 서랍 제어 패널
 st.write("<div style='height: 20px;'></div>", unsafe_allow_html=True)
 with st.expander("⚙️ Controls & Sync Panel", expanded=False):
     auto_status = "자동 판별 중" if not st.session_state.mode_manual_override else "수동 고정 모드"
@@ -720,8 +698,10 @@ with st.expander("⚙️ Controls & Sync Panel", expanded=False):
             st.rerun()
 
     st.markdown("---")
+    st.markdown("**🎙️ 음성 인식 진단 상태**")
+    st.code(st.session_state.get("voice_debug_log", "기록 없음"), language="text")
+
     st.markdown("**📅 구글 캘린더 실시간 일정 현황**")
-    
     kst_today = get_kst_now().date()
     today_live_events = get_calendar_events_for_date(kst_today)
     
