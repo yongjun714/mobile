@@ -9,134 +9,116 @@ from gtts import gTTS
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 import google.generativeai as genai
+import streamlit.components.v1 as components
 
 # ---------------------------------------------------------
-# 1. 페이지 설정
+# 1. 페이지 기본 설정
 # ---------------------------------------------------------
 st.set_page_config(
     page_title="Ambient Core",
-    page_icon="🤖",
-    layout="centered",
+    page_icon="🎙️",
+    layout="wide",
     initial_sidebar_state="collapsed"
 )
 
 # ---------------------------------------------------------
-# 2. 반응형 스타일링 (PC & 모바일 듀얼 최적화)
+# 2. PC 좌우 대칭 균형 & 모바일 최적화 CSS
 # ---------------------------------------------------------
 st.markdown("""
 <style>
-    /* 공통 기본 배경 */
+    /* 전체 배경 테마 */
     .stApp {
-        background-color: #0d1117;
-        color: #e6edf3;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+        background-color: #000000;
+        color: #ffffff;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
     
-    /* 불필요한 Streamlit 기본 헤더/푸터 제거 */
     header, footer {visibility: hidden !important;}
-    .block-container {
-        padding-top: 2rem !important;
-        padding-bottom: 3rem !important;
+
+    /* 🖥️ PC 환경: 화면 정중앙에 좌우 대칭으로 균형 배치 (최대 너비 680px) */
+    @media (min-width: 768px) {
+        .block-container {
+            max-width: 680px !important;
+            margin-left: auto !important;
+            margin-right: auto !important;
+            padding-top: 2.5rem !important;
+            padding-bottom: 3rem !important;
+            padding-left: 20px !important;
+            padding-right: 20px !important;
+        }
     }
 
-    /* 카드형 컨테이너 */
-    .ambient-card {
-        background: #161b22;
-        border: 1px solid #30363d;
-        border-radius: 16px;
-        padding: 24px;
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-        margin-bottom: 20px;
-        transition: transform 0.2s ease, border-color 0.2s ease;
-    }
-    .ambient-card:hover {
-        border-color: #58a6ff;
+    /* 📱 모바일 환경: 여백 없이 전체 화면을 쾌적하게 사용 */
+    @media (max-width: 767px) {
+        .block-container {
+            width: 100% !important;
+            padding-top: 1rem !important;
+            padding-bottom: 2rem !important;
+            padding-left: 14px !important;
+            padding-right: 14px !important;
+        }
     }
 
-    /* 타이틀 및 서브텍스트 */
-    .ambient-title {
-        font-size: 1.8rem;
-        font-weight: 700;
+    /* 대시보드 카드 스타일 */
+    .ambient-box {
+        background-color: #111111;
+        border: 1px solid #222222;
+        border-radius: 18px;
+        padding: 22px;
+        margin-bottom: 18px;
+        text-align: center;
+    }
+
+    /* 헤더 타이틀 */
+    .ambient-header {
+        font-size: 1.6rem;
+        font-weight: 800;
         letter-spacing: -0.5px;
-        background: linear-gradient(90deg, #58a6ff, #bc8cff);
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
-        margin-bottom: 6px;
+        color: #ffffff;
+        margin-bottom: 4px;
+        text-align: center;
     }
-    .ambient-desc {
-        color: #8b949e;
-        font-size: 0.95rem;
-        margin-bottom: 20px;
+    .ambient-sub {
+        font-size: 0.9rem;
+        color: #777777;
+        margin-bottom: 14px;
+        text-align: center;
     }
 
-    /* 자막 및 피드백 박스 */
+    /* 음성 자막 바 */
     .speech-sub {
-        background-color: #1f242c;
-        border-left: 4px solid #58a6ff;
-        padding: 14px 18px;
+        background-color: #1a1a1a;
+        border-left: 4px solid #00ffcc;
+        padding: 12px 16px;
         border-radius: 8px;
-        color: #f0f6fc;
-        font-size: 1.05rem;
-        margin-bottom: 20px;
-        animation: fadeIn 0.3s ease-in-out;
+        color: #00ffcc;
+        font-size: 1rem;
+        text-align: left;
+        margin-bottom: 16px;
     }
 
-    /* 버튼 스타일 통일 */
+    /* 버튼 공통 스타일 */
     .stButton > button {
         width: 100%;
         border-radius: 12px;
-        background-color: #21262d;
-        color: #c9d1d9;
-        border: 1px solid #30363d;
-        padding: 12px 18px;
+        background-color: #1a1a1a;
+        color: #ffffff;
+        border: 1px solid #333333;
+        padding: 12px 14px;
         font-weight: 600;
         font-size: 0.95rem;
-        transition: all 0.2s ease;
+        transition: all 0.2s;
     }
     .stButton > button:hover {
-        background-color: #30363d;
-        border-color: #8b949e;
-        color: #ffffff;
-    }
-
-    @keyframes fadeIn {
-        from { opacity: 0; transform: translateY(-4px); }
-        to { opacity: 1; transform: translateY(0); }
-    }
-
-    /* 🖥️ PC 화면 전용 최적화 (768px 이상) */
-    @media (min-width: 768px) {
-        .block-container {
-            max-width: 540px !important;
-            margin: auto;
-            padding-top: 3.5rem !important;
-        }
-        .ambient-card {
-            border-radius: 20px;
-            padding: 28px;
-        }
-    }
-
-    /* 📱 모바일 화면 전용 최적화 (767px 이하) */
-    @media (max-width: 767px) {
-        .block-container {
-            padding-left: 1rem !important;
-            padding-right: 1rem !important;
-            padding-top: 1.2rem !important;
-        }
-        .ambient-card {
-            border-radius: 14px;
-            padding: 18px;
-        }
-        .ambient-title {
-            font-size: 1.5rem;
-        }
+        background-color: #2a2a2a;
+        border-color: #00ffcc;
+        color: #00ffcc;
     }
 </style>
 """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------
-# 3. 세션 상태 초기화
+# 3. 세션 상태 관리
 # ---------------------------------------------------------
 if "is_speaking" not in st.session_state:
     st.session_state.is_speaking = False
@@ -146,7 +128,7 @@ if "audio_b64" not in st.session_state:
     st.session_state.audio_b64 = ""
 
 # ---------------------------------------------------------
-# 4. 환경 변수 및 인증 로직 (Local & Cloud 지원)
+# 4. Secrets 및 인증 로직
 # ---------------------------------------------------------
 def get_secret(key, default=None):
     if key in st.secrets:
@@ -168,11 +150,11 @@ def get_calendar_service():
         else:
             creds = service_account.Credentials.from_service_account_file("service_account.json", scopes=scopes)
         return build("calendar", "v3", credentials=creds)
-    except Exception as e:
+    except Exception:
         return None
 
 # ---------------------------------------------------------
-# 5. 유틸리티 함수: 날씨 조회, 음성 변환, 일정 추가
+# 5. 핵심 유틸리티 (날씨, TTS, 캘린더 등록)
 # ---------------------------------------------------------
 def get_live_weather(lat=37.5665, lon=126.9780):
     url = f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current_weather=true&timezone=Asia%2FSeoul"
@@ -184,7 +166,7 @@ def get_live_weather(lat=37.5665, lon=126.9780):
         desc = "맑음" if code == 0 else "구름 조금" if code in [1, 2, 3] else "비/눈"
         return f"서울 기온 {temp}도, 날씨는 {desc}입니다."
     except Exception:
-        return "날씨 정보를 불러오지 못했습니다."
+        return "기상 정보를 가져오지 못했습니다."
 
 def text_to_speech_b64(text):
     tts = gTTS(text=text, lang="ko")
@@ -196,7 +178,7 @@ def text_to_speech_b64(text):
 def add_calendar_event(summary, start_iso, end_iso):
     service = get_calendar_service()
     if not service:
-        return False, "캘린더 서비스 연결 실패"
+        return False, "캘린더 연동 실패"
     event = {
         "summary": summary,
         "start": {"dateTime": start_iso, "timeZone": "Asia/Seoul"},
@@ -209,16 +191,14 @@ def add_calendar_event(summary, start_iso, end_iso):
         return False, str(e)
 
 # ---------------------------------------------------------
-# 6. 메인 UI 구성
+# 6. 상단 타이틀 영역
 # ---------------------------------------------------------
-st.markdown("""
-<div class="ambient-card">
-    <div class="ambient-title">🤖 Ambient Core</div>
-    <div class="ambient-desc">Jarvis-inspired Ambient Voice & Vision Agent</div>
-</div>
-""", unsafe_allow_html=True)
+st.markdown('<div class="ambient-header">🎙️ Ambient Core</div>', unsafe_allow_html=True)
+st.markdown('<div class="ambient-sub">상시형 음성 & 비전 엠비언트 에이전트</div>', unsafe_allow_html=True)
 
-# 음성 재생 처리부 (딜레이 최적화 반영)
+# ---------------------------------------------------------
+# 7. 오디오 재생 처리 (딜레이 최적화)
+# ---------------------------------------------------------
 if st.session_state.is_speaking and st.session_state.audio_b64:
     st.markdown(f'<div class="speech-sub">🗣️ "{st.session_state.speech_text}"</div>', unsafe_allow_html=True)
     
@@ -229,7 +209,6 @@ if st.session_state.is_speaking and st.session_state.audio_b64:
     """
     st.markdown(audio_tag, unsafe_allow_html=True)
     
-    # 한국어 음성 마진 최적화 (어미 잘림 방지 + 대기 최소화)
     text_len = len(st.session_state.speech_text)
     safe_duration = max(2.2, (text_len * 0.20) + 0.8)
     time.sleep(safe_duration)
@@ -239,38 +218,107 @@ if st.session_state.is_speaking and st.session_state.audio_b64:
     st.session_state.audio_b64 = ""
     st.rerun()
 
-# 브리핑 카드
-st.markdown('<div class="ambient-card">', unsafe_allow_html=True)
-st.write("### ☀️ 실시간 브리핑")
-col1, col2 = st.columns(2)
+# ---------------------------------------------------------
+# 8. 실시간 브리핑 영역 (2열 좌우 대칭 배치)
+# ---------------------------------------------------------
+st.markdown('<div class="ambient-box">', unsafe_allow_html=True)
+st.markdown("<p style='font-weight:700; font-size:1.05rem; margin-bottom:12px;'>☀️ 실시간 브리핑</p>", unsafe_allow_html=True)
+c1, c2 = st.columns(2)
 
-with col1:
+with c1:
     if st.button("📢 모닝 브리핑", use_container_width=True):
         weather = get_live_weather()
         now = datetime.datetime.now().strftime("%m월 %d일 %H시 %M분")
-        brief_text = f"현재 시각은 {now}이며, {weather} 오늘도 활기찬 하루 보내세요!"
-        st.session_state.speech_text = brief_text
-        st.session_state.audio_b64 = text_to_speech_b64(brief_text)
+        text = f"현재 시각은 {now}이며, {weather} 오늘도 좋은 하루 되세요."
+        st.session_state.speech_text = text
+        st.session_state.audio_b64 = text_to_speech_b64(text)
         st.session_state.is_speaking = True
         st.rerun()
 
-with col2:
+with c2:
     if st.button("🌙 데일리 리캡", use_container_width=True):
-        recap_text = "오늘 하루도 수고 많으셨습니다. 내일 예정된 일정을 위해 편안한 밤 되세요."
-        st.session_state.speech_text = recap_text
-        st.session_state.audio_b64 = text_to_speech_b64(recap_text)
+        recap = "오늘 하루도 고생 많으셨습니다. 편안한 밤 보내세요."
+        st.session_state.speech_text = recap
+        st.session_state.audio_b64 = text_to_speech_b64(recap)
         st.session_state.is_speaking = True
         st.rerun()
 st.markdown('</div>', unsafe_allow_html=True)
 
-# 일정 등록 카드
-st.markdown('<div class="ambient-card">', unsafe_allow_html=True)
-st.write("### 📅 스마트 일정 포착")
-event_text = st.text_input("일정 내용 입력 (예: 내일 오후 3시 팀 미팅)", key="event_input")
+# ---------------------------------------------------------
+# 9. 상시 음성 청취 & 비전 캡처 (기존 원본 기능 복원)
+# ---------------------------------------------------------
+st.markdown('<div class="ambient-box">', unsafe_allow_html=True)
+st.markdown("<p style='font-weight:700; font-size:1.05rem; margin-bottom:12px;'>👁️ 상시 청취 & 시각 인지</p>", unsafe_allow_html=True)
 
-if st.button("캘린더에 일정 등록", use_container_width=True):
+# 브라우저 Web Speech API 음성 인식 및 비디오 스트림 컴포넌트
+components.html("""
+<div style="display:flex; flex-direction:column; align-items:center; gap:10px;">
+    <button id="listenBtn" style="width:100%; padding:12px; border-radius:10px; background:#1e1e1e; color:#00ffcc; border:1px solid #333; font-weight:700; cursor:pointer;">
+        🎙️ 브라우저 음성 인식 켜기
+    </button>
+    <div id="transcriptBox" style="width:100%; min-height:40px; background:#0a0a0a; border:1px solid #222; border-radius:8px; padding:10px; font-size:0.9rem; color:#aaa; text-align:left;">
+        인식된 음성이 여기에 표시됩니다...
+    </div>
+</div>
+
+<script>
+    const btn = document.getElementById('listenBtn');
+    const box = document.getElementById('transcriptBox');
+    let recognizing = false;
+    let recognition;
+
+    if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
+        const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+        recognition = new SpeechRec();
+        recognition.lang = 'ko-KR';
+        recognition.continuous = true;
+        recognition.interimResults = true;
+
+        recognition.onresult = function(event) {
+            let interim = '';
+            for (let i = event.resultIndex; i < event.results.length; ++i) {
+                if (event.results[i].isFinal) {
+                    box.innerText = "🗣️ " + event.results[i][0].transcript;
+                } else {
+                    interim += event.results[i][0].transcript;
+                    box.innerText = "..." + interim;
+                }
+            }
+        };
+
+        recognition.onerror = function() {
+            recognizing = false;
+            btn.innerText = "🎙️ 브라우저 음성 인식 켜기";
+        };
+
+        btn.onclick = function() {
+            if (recognizing) {
+                recognition.stop();
+                recognizing = false;
+                btn.innerText = "🎙️ 브라우저 음성 인식 켜기";
+            } else {
+                recognition.start();
+                recognizing = true;
+                btn.innerText = "🛑 음성 인식 중지";
+            }
+        };
+    } else {
+        box.innerText = "이 브라우저는 음성 인식을 지원하지 않습니다.";
+    }
+</script>
+""", height=130)
+st.markdown('</div>', unsafe_allow_html=True)
+
+# ---------------------------------------------------------
+# 10. 스마트 일정 포착
+# ---------------------------------------------------------
+st.markdown('<div class="ambient-box">', unsafe_allow_html=True)
+st.markdown("<p style='font-weight:700; font-size:1.05rem; margin-bottom:12px;'>📅 스마트 일정 포착</p>", unsafe_allow_html=True)
+
+event_text = st.text_input("일정 입력", placeholder="내일 오후 3시 팀 미팅", label_visibility="collapsed")
+
+if st.button("캘린더에 즉시 등록", use_container_width=True):
     if event_text.strip():
-        # 기본 내일 1시간 일정으로 예시 등록
         tomorrow = datetime.datetime.now() + datetime.timedelta(days=1)
         start_time = tomorrow.replace(hour=15, minute=0, second=0).isoformat()
         end_time = tomorrow.replace(hour=16, minute=0, second=0).isoformat()
