@@ -62,6 +62,8 @@ defaults = {
     "daily_logs": [],
     "calendar_events": [],
     "cal_debug_err": "초기화 대기 중",
+    "last_processed_voice": "",
+    "last_processed_vision": "",
 }
 for k, v in defaults.items():
     if k not in st.session_state:
@@ -192,7 +194,7 @@ def add_event_to_google_calendar(summary: str, iso_start_time: str, duration_hou
         return False
 
 # ==========================================
-# 🌌 CSS 스타일 (깔끔한 다크 레이아웃)
+# 🌌 CSS 스타일 (순수 음성 인터페이스)
 # ==========================================
 st.markdown(
     """
@@ -279,7 +281,7 @@ details > summary::-webkit-details-marker {
     color: #fef08a !important;
 }
 
-/* 음성/비전 브릿지 필드를 완전 투명하게 숨김 */
+/* 브릿지 입력 필드를 화면에서 완전히 숨김 */
 div[data-testid="stTextInput"] {
     position: absolute !important;
     opacity: 0 !important;
@@ -450,7 +452,7 @@ def trigger_evening_recap():
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
 
-# 🎙️ 전체 음성 라우터
+# 🎙️ 전체 음성 명령 라우터
 def process_user_speech(user_text: str):
     cleaned = user_text.strip()
     if len(cleaned) < 2:
@@ -640,7 +642,7 @@ if st.session_state.silent_alert:
     st.session_state.silent_alert = ""
 
 # ==========================================
-# 🎙️ 상시 청취 마이크 (React DOM 완벽 동기화 엔진)
+# 🎙️ 상시 청취 마이크 컴포넌트
 # ==========================================
 continuous_voice_js = """
 <div style="display: flex; justify-content: center; align-items: center; margin-top: 15px;">
@@ -663,7 +665,6 @@ continuous_voice_js = """
         const inputField = window.parent.document.querySelector('input[aria-label="hidden_voice_carrier"]');
         if (!inputField) return;
         
-        // React 16+의 native value setter를 강제 호출하여 Streamlit 백엔드로 즉시 전송
         const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
         nativeSetter.call(inputField, value);
         inputField.dispatchEvent(new Event('input', { bubbles: true }));
@@ -754,10 +755,9 @@ continuous_voice_js = """
 """
 components.html(continuous_voice_js, height=45)
 
-# 음성 수신용 히든 필드
-if "last_processed_voice" not in st.session_state:
-    st.session_state.last_processed_voice = ""
-
+# ==========================================
+# 🔒 단일화된 브릿지 수신 필드 (키 중복 원천 차단)
+# ==========================================
 hidden_voice_data = st.text_input(
     "hidden_voice_carrier",
     key="hidden_voice_carrier",
@@ -768,9 +768,6 @@ if hidden_voice_data and not st.session_state.is_speaking:
         st.session_state.last_processed_voice = hidden_voice_data
         process_user_speech(hidden_voice_data)
         st.rerun()
-
-if "last_processed_vision" not in st.session_state:
-    st.session_state.last_processed_vision = ""
 
 hidden_vision_data = st.text_input(
     "hidden_vision_carrier",
@@ -786,20 +783,9 @@ if hidden_vision_data and not st.session_state.is_speaking:
         except Exception:
             pass
 
-hidden_vision_data = st.text_input(
-    "hidden_vision_carrier",
-    key="hidden_vision_carrier",
-    label_visibility="collapsed"
-)
-if hidden_vision_data and not st.session_state.is_speaking:
-    try:
-        raw_bytes = base64.b64decode(hidden_vision_data)
-        st.session_state["hidden_vision_carrier"] = ""
-        analyze_vision_and_speak(raw_bytes)
-    except Exception:
-        pass
-
-# 서랍 제어 패널
+# ==========================================
+# ⚙️ 서랍 제어 패널
+# ==========================================
 st.write("<div style='height: 10px;'></div>", unsafe_allow_html=True)
 with st.expander("⚙️ Controls & Sync Panel", expanded=False):
     auto_status = "자동 판별 중" if not st.session_state.mode_manual_override else "수동 고정 모드"
