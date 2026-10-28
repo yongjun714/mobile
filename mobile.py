@@ -225,13 +225,13 @@ def check_upcoming_event_reminder(events_list):
             pass
 
 # ==========================================
-# 🤖 Gemini API 호출 (3.x 세대 폴백)
+# 🤖 Gemini API 호출
 # ==========================================
 def call_gemini(prompt: str) -> dict:
     if not client:
         return None
     
-    active_models = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.6-flash"]
+    active_models = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash"]
     
     for model_name in active_models:
         for attempt in range(2):
@@ -247,7 +247,7 @@ def call_gemini(prompt: str) -> dict:
             except Exception as e:
                 err_msg = str(e)
                 if "503" in err_msg or "UNAVAILABLE" in err_msg:
-                    time.sleep(0.5)
+                    time.sleep(0.3)
                     continue
                 break
                 
@@ -311,7 +311,6 @@ def trigger_evening_recap():
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
 
-# 💡 최근 메모/생각 음성 확인
 def trigger_read_recent_memos():
     memos = [log for log in st.session_state.daily_logs if "💡 생각:" in log]
     if not memos:
@@ -338,34 +337,42 @@ def process_user_speech(user_text: str):
         return
     st.session_state["voice_debug_log"] = f"입력: '{cleaned}'"
 
-    # 1. 알람 끄기 -> 모닝 브리핑 자동 연계
+    # ⚡ 1. 로컬 패스트 트랙: 알람 끄기
     if any(k in cleaned for k in ["알람 꺼", "알람꺼", "알람 멈춰", "타이머 꺼", "타이머 취소", "알람 중지", "스톱", "그만", "꺼줘"]):
         was_alarm = bool(st.session_state.alarm_badge_str)
         st.session_state.stop_alarm_trigger = True
         st.session_state.timer_target_epoch = 0
         st.session_state.alarm_badge_str = ""
         st.session_state["voice_debug_log"] += " -> 알람/타이머 해제"
-        
         if was_alarm:
             trigger_morning_briefing(wake_up_prefix=True)
         st.rerun()
         return
 
-    # 2. 최근 메모 / 생각 확인 질의
+    # ⚡ 2. 로컬 패스트 트랙: 최근 메모 확인
     if any(k in cleaned for k in ["메모 알려줘", "메모 확인", "생각 확인", "아까 뭐라고 메모", "메모 뭐 있어", "생각 뭐 있어", "메모 읽어줘"]):
         trigger_read_recent_memos()
         st.rerun()
         return
 
-    # 3. 브리핑 키워드
+    # ⚡ 3. 로컬 패스트 트랙: 브리핑 / 리캡
     if any(k in cleaned for k in ["모닝 브리핑", "오늘 일정", "오늘일정", "아침 브리핑", "날씨 알려줘", "일정 브리핑", "오늘 뭐 있어"]):
         trigger_morning_briefing()
         st.rerun()
         return
 
-    # 4. 리캡 키워드
     if any(k in cleaned for k in ["데일리 리캡", "내일 일정", "내일일정", "저녁 리캡", "하루 정리", "내일 뭐 있어", "리캡"]):
         trigger_evening_recap()
+        st.rerun()
+        return
+
+    # ⚡ 4. 초고속 로컬 패스트 트랙: 명확한 메모 종결형
+    fast_memo_suffixes = ("하기", "할 것", "사기", "보내기", "확인하기", "챙기기", "보기", "내기", "먹기", "가기")
+    if cleaned.endswith(fast_memo_suffixes) and not any(kw in cleaned for kw in ["취소", "삭제", "타이머", "알람"]):
+        now_tag = get_kst_now().strftime("%H:%M")
+        st.session_state.daily_logs.append(f"[{now_tag}] 💡 생각: {cleaned}")
+        st.session_state.vibrate_pattern = "[80]"
+        st.session_state["voice_debug_log"] += f" -> [초고속] 생각 저장: '{cleaned}'"
         st.rerun()
         return
 
@@ -396,7 +403,7 @@ def process_user_speech(user_text: str):
                     st.rerun()
                     return
 
-    # 6. 자연스러운 빠른 메모(~하기, ~해야지) / 타이머 / 알람 / 캘린더 정밀 분류
+    # 6. 자연스러운 메모 / 타이머 / 알람 / 캘린더 AI 정밀 분류
     now_dt = get_kst_now()
     now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -405,21 +412,16 @@ def process_user_speech(user_text: str):
     음성 입력: "{cleaned}"
 
     지침:
-    1. [메모/생각 판별]: 
-       - 문장이 '~하기', '~할 것', '~사기', '~보내기', '~보기', '~확인하기', '~하기로 함' 등 명사형 종결로 끝나거나,
-       - '~해야지', '~해야겠다', '~사야 돼', '~챙겨야지', '~잊지 말기', '~할 예정' 같은 개인적인 할 일/다짐/혼잣말 표현이거나,
-       - '메모', '생각', '아이디어', '기록' 단어가 포함된 경우
-       => type="memo"로 분류하고 content에 핵심 내용을 간결하게 다듬어 넣으세요. (절대 calendar로 분류하지 마세요)
-
-    2. [타이머]: '타이머' 또는 'X분/초 뒤에 알려줘' 요청이면 type="timer", seconds에 대기 초 계산.
-    3. [알람]: '알람' 또는 'X시에 깨워줘' 요청이면 type="alarm", seconds에 남은 초 계산. time_str="07:00".
-    4. [캘린더]: 구체적인 시간/날짜가 명시된 미팅, 회의, 약속, 병원 예약, 공식 일정 추가 요청인 경우만 type="calendar".
-    5. 단순 잡담이나 무의미한 감탄사는 type="ignore".
+    1. [메모/생각]: '~해야지', '~해야겠다', '~사야 돼', '~챙겨야지', '~잊지 말기', '~할 예정' 같은 개인적인 할 일/다짐/혼잣말 표현이거나 '메모', '생각', '아이디어' 포함 시 => type="memo", content에 요약.
+    2. [타이머]: '타이머' 또는 'X분/초 뒤' 요청이면 type="timer", seconds에 대기 초.
+    3. [알람]: '알람' 또는 'X시에 깨워줘' 요청이면 type="alarm", seconds에 남은 초, time_str="07:00".
+    4. [캘린더]: 시간/날짜 명시된 공식 미팅, 회의, 약속, 병원 예약만 type="calendar".
+    5. 잡담은 type="ignore".
 
     JSON 형식:
     {{
         "type": "memo"|"timer"|"alarm"|"calendar"|"ignore",
-        "title": "라벨/제목",
+        "title": "라벨",
         "content": "메모 내용",
         "seconds": 0,
         "time_str": "시간 표기 (예: 03:00 또는 07:30)",
@@ -578,14 +580,13 @@ is_processing_js = "true" if st.session_state.is_processing else "false"
 timer_target = st.session_state.timer_target_epoch
 alarm_badge = st.session_state.alarm_badge_str
 
-# 🌌 캔버스 직접 터치 + Screen Wake Lock API 통합 캔버스
+# 🌌 캔버스 직접 터치 + 즉각 무음 오디오 소멸 + Screen Wake Lock API
 star_wave_canvas_html = f"""
 <div style="display: flex; justify-content: center; align-items: center; width: 100%; height: 240px; position: relative; cursor: pointer;">
     <canvas id="starWaveCanvas" width="240" height="240" style="background: transparent;"></canvas>
 </div>
 
 <script>
-    // 💡 Screen Wake Lock API: 화면 자동 꺼짐 완전 방지
     let wakeLockSentinel = null;
     async function requestScreenWakeLock() {{
         try {{
@@ -596,7 +597,6 @@ star_wave_canvas_html = f"""
     }}
     requestScreenWakeLock();
 
-    // 사용자가 다른 탭/앱을 다녀왔을 때 Wake Lock 재체결
     document.addEventListener('visibilitychange', async () => {{
         if (wakeLockSentinel !== null && document.visibilityState === 'visible') {{
             await requestScreenWakeLock();
@@ -625,21 +625,34 @@ star_wave_canvas_html = f"""
         inputField.dispatchEvent(new KeyboardEvent('keydown', {{'key': 'Enter', 'bubbles': true}}));
     }}
 
+    // ⚡ 원(캔버스) 클릭 이벤트: 울리는 알람/타이머 소리를 즉시 0초 만에 정지
     canvas.addEventListener('click', function(e) {{
-        // 클릭 시 인터랙션 락 재갱신
         requestScreenWakeLock();
+
+        // 1. 브라우저 레벨에서 울리고 있는 알람/타이머 비프음 루프를 즉각 강제 정지
+        if (window.parent && window.parent.activeAlarmInterval) {{
+            clearInterval(window.parent.activeAlarmInterval);
+            window.parent.activeAlarmInterval = null;
+        }}
+        if (window.activeAlarmInterval) {{
+            clearInterval(window.activeAlarmInterval);
+            window.activeAlarmInterval = null;
+        }}
+        if ('vibrate' in navigator) navigator.vibrate(0); // 진동도 즉시 끔
 
         const currentTime = new Date().getTime();
         const tapLength = currentTime - lastTapTime;
         clearTimeout(tapTimeout);
 
-        if ('vibrate' in navigator) navigator.vibrate(30);
-
         if (tapLength < 350 && tapLength > 0) {{
+            // 더블 탭: 모닝 브리핑
+            if ('vibrate' in navigator) navigator.vibrate(30);
             sendTapAction("모닝 브리핑");
             e.preventDefault();
         }} else {{
+            // 1회 탭: 즉각 무음 처리 및 백엔드 해제 명령 전송
             tapTimeout = setTimeout(() => {{
+                if ('vibrate' in navigator) navigator.vibrate(30);
                 sendTapAction("알람 꺼");
             }}, 350);
         }}
@@ -807,13 +820,13 @@ target_epoch = st.session_state.timer_target_epoch
 
 alarm_timer_js = f"""
 <script>
-    if (!window.ambientAudioCtx) {{
-        window.ambientAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (!window.parent.ambientAudioCtx) {{
+        window.parent.ambientAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
     }}
 
     function playChimeBeep() {{
         try {{
-            const ctx = window.ambientAudioCtx;
+            const ctx = window.parent.ambientAudioCtx;
             if (ctx.state === 'suspended') ctx.resume();
 
             const notes = [523.25, 659.25, 783.99, 1046.50];
@@ -837,9 +850,9 @@ alarm_timer_js = f"""
     }}
 
     if ({stop_alarm_js}) {{
-        if (window.activeAlarmInterval) {{
-            clearInterval(window.activeAlarmInterval);
-            window.activeAlarmInterval = null;
+        if (window.parent.activeAlarmInterval) {{
+            clearInterval(window.parent.activeAlarmInterval);
+            window.parent.activeAlarmInterval = null;
         }}
     }}
 
@@ -848,11 +861,11 @@ alarm_timer_js = f"""
         const delayMs = Math.max(0, (targetSec * 1000) - Date.now());
         setTimeout(() => {{
             playChimeBeep();
-            window.activeAlarmInterval = setInterval(playChimeBeep, 2500);
+            window.parent.activeAlarmInterval = setInterval(playChimeBeep, 2500);
             setTimeout(() => {{
-                if (window.activeAlarmInterval) {{
-                    clearInterval(window.activeAlarmInterval);
-                    window.activeAlarmInterval = null;
+                if (window.parent.activeAlarmInterval) {{
+                    clearInterval(window.parent.activeAlarmInterval);
+                    window.parent.activeAlarmInterval = null;
                 }}
             }}, 30000);
         }}, delayMs);
@@ -941,7 +954,7 @@ continuous_headless_voice_js = f"""
                         sendPayloadToStreamlit(finalSentence);
                     }}
                     speechBuffer = "";
-                }}, 1000);
+                }}, 380);
             }};
 
             recognition.onend = function() {{
@@ -962,7 +975,7 @@ if hidden_voice_data and not st.session_state.is_speaking:
     if hidden_voice_data != st.session_state.last_processed_payload:
         st.session_state.last_processed_payload = hidden_voice_data
         real_text = hidden_voice_data.split("|||", 1)[1] if "|||" in hidden_voice_data else hidden_voice_data
-        if (time.time() - st.session_state.speaking_finished_time) > 1.5:
+        if (time.time() - st.session_state.speaking_finished_time) > 1.2:
             st.session_state.is_processing = True
             process_user_speech(real_text)
             st.session_state.is_processing = False
