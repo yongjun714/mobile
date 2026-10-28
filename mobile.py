@@ -20,6 +20,14 @@ except ImportError:
     CALENDAR_AVAILABLE = False
 
 # ==========================================
+# 🕒 한국 시간대(KST) 및 전역 헬퍼
+# ==========================================
+KST = datetime.timezone(datetime.timedelta(hours=9))
+
+def get_kst_now():
+    return datetime.datetime.now(KST)
+
+# ==========================================
 # 🔑 API 키 및 캘린더 ID 로드
 # ==========================================
 try:
@@ -62,7 +70,7 @@ for k, v in defaults.items():
 def evaluate_auto_mode():
     if st.session_state.mode_manual_override:
         return st.session_state.app_mode
-    now = datetime.datetime.now()
+    now = get_kst_now()
     if now.weekday() < 5 and (9 <= now.hour < 18):
         return "딥워크 몰입 모드"
     return "일상 라이프 케어"
@@ -101,7 +109,7 @@ SCOPES = ['https://www.googleapis.com/auth/calendar']
 @st.cache_resource(show_spinner=False)
 def get_cached_calendar_service():
     if not CALENDAR_AVAILABLE:
-        st.session_state["cal_debug_err"] = "googleapiclient 모듈이 설치되지 않음"
+        st.session_state["cal_debug_err"] = "googleapiclient 모듈 미설치"
         return None
     try:
         if "gcp_service_account" in st.secrets:
@@ -128,9 +136,9 @@ def get_calendar_events_for_date(target_date: datetime.date):
         return [f"{ev['time']} : {ev['title']}" for ev in st.session_state.calendar_events]
     
     try:
-        # KST(UTC+9) 기준 당일 00:00:00 ~ 23:59:59 타임스탬프 계산
-        start_dt = datetime.datetime.combine(target_date, datetime.time.min).isoformat() + "+09:00"
-        end_dt = datetime.datetime.combine(target_date, datetime.time.max).isoformat() + "+09:00"
+        # 한국 표준시(KST, UTC+9) 기준 당일 00:00:00 ~ 23:59:59 타임스탬프 계산
+        start_dt = datetime.datetime.combine(target_date, datetime.time.min, tzinfo=KST).isoformat()
+        end_dt = datetime.datetime.combine(target_date, datetime.time.max, tzinfo=KST).isoformat()
 
         events_result = service.events().list(
             calendarId=TARGET_CALENDAR_ID,
@@ -165,6 +173,8 @@ def add_event_to_google_calendar(summary: str, iso_start_time: str, duration_hou
         return False
     try:
         start_dt = datetime.datetime.fromisoformat(iso_start_time)
+        if start_dt.tzinfo is None:
+            start_dt = start_dt.replace(tzinfo=KST)
         end_dt = start_dt + datetime.timedelta(hours=duration_hours)
         event = {
             'summary': summary,
@@ -387,12 +397,12 @@ def process_user_speech(user_text: str):
     cleaned = user_text.strip()
     if len(cleaned) < 4:
         return
-    now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = get_kst_now().strftime("%Y-%m-%d %H:%M:%S")
     prompt = f"""
-    현재 일시: {now_str}
+    현재 한국 일시: {now_str}
     들려온 일상 대화: "{cleaned}"
     규칙:
-    1. 만남, 약속, 시간 언급이 있으면 type="calendar", title 생성, ISO 8601 계산
+    1. 만남, 약속, 시간 언급이 있으면 type="calendar", title 생성, ISO 8601 계산 (한국 시간대 기준)
     2. 그 외에는 type="memo", title에 요약
     출력 JSON: {{"type": "calendar"|"memo", "title": "...", "time": "...", "start_iso": "..."}}
     """
@@ -407,12 +417,12 @@ def process_user_speech(user_text: str):
             add_event_to_google_calendar(res.get("title"), iso_str)
         st.session_state.silent_alert = f"🔔 스마트폰 알람 설정됨: {res.get('title')} ({res.get('time')})"
     else:
-        st.session_state.daily_logs.append(f"[{datetime.datetime.now().strftime('%H:%M')}] {res.get('title', cleaned)}")
+        st.session_state.daily_logs.append(f"[{get_kst_now().strftime('%H:%M')}] {res.get('title', cleaned)}")
         st.session_state.silent_alert = "📝 일상 메모 기록됨"
 
 # ☀️ 모닝 브리핑: 실시간 날씨 + 오늘 구글 캘린더 일정
 def trigger_morning_briefing():
-    today = datetime.datetime.now().date()
+    today = get_kst_now().date()
     today_events = get_calendar_events_for_date(today)
     
     if today_events:
@@ -440,7 +450,7 @@ def trigger_morning_briefing():
 
 # 🌙 데일리 리캡: 내일 있을 구글 캘린더 일정 안내
 def trigger_evening_recap():
-    tomorrow = datetime.datetime.now().date() + datetime.timedelta(days=1)
+    tomorrow = get_kst_now().date() + datetime.timedelta(days=1)
     tomorrow_events = get_calendar_events_for_date(tomorrow)
     
     if tomorrow_events:
@@ -777,8 +787,9 @@ with st.expander("⚙️ Controls & Sync Panel", expanded=False):
     st.markdown("---")
     st.markdown("**📅 구글 캘린더 실시간 일정 현황**")
     
-    # 캘린더 조회를 먼저 실행하여 세션 상태를 갱신
-    today_live_events = get_calendar_events_for_date(datetime.datetime.now().date())
+    # 한국 시간 기준 오늘 날짜 계산 및 조회
+    kst_today = get_kst_now().date()
+    today_live_events = get_calendar_events_for_date(kst_today)
     
     # 갱신된 실시간 진단 상태 표시
     if "cal_debug_err" in st.session_state:
@@ -788,7 +799,7 @@ with st.expander("⚙️ Controls & Sync Panel", expanded=False):
         for ev in today_live_events:
             st.write(f"- `{ev}`")
     else:
-        st.caption("오늘 등록된 캘린더 일정이 없습니다.")
+        st.caption(f"오늘({kst_today.strftime('%m/%d')}) 등록된 캘린더 일정이 없습니다.")
     
     st.markdown("**📝 축적된 일상 메모**")
     if st.session_state.daily_logs:
