@@ -315,7 +315,7 @@ def call_gemini(prompt: str, system_instruction=None) -> dict:
         print(f"[Gemini 호출 예외]: {e}")
         return None
 
-# ☀️ 모닝 브리핑 (음성 출력 유지)
+# ☀️ 모닝 브리핑
 def trigger_morning_briefing():
     today = get_kst_now().date()
     today_events = get_calendar_events_for_date(today)
@@ -353,7 +353,7 @@ def trigger_morning_briefing():
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
 
-# 🌙 데일리 리캡 (음성 출력 유지)
+# 🌙 데일리 리캡
 def trigger_evening_recap():
     tomorrow = get_kst_now().date() + datetime.timedelta(days=1)
     tomorrow_events = get_calendar_events_for_date(tomorrow)
@@ -393,7 +393,7 @@ def trigger_evening_recap():
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
 
-# 🎙️ 음성 분석기: 캘린더에 적힐 만한 일정만 진동 알림 + 일상 메모 누적
+# 🎙️ 음성 분석기 (즉각 반영 및 st.rerun 보강)
 def process_user_speech(user_text: str):
     cleaned = user_text.strip()
     if len(cleaned) < 2:
@@ -409,7 +409,7 @@ def process_user_speech(user_text: str):
         trigger_evening_recap()
         return
 
-    # 3. 캘린더성 일정인지 엄격 판별
+    # 3. 캘린더성 일정 판별 및 등록
     now_dt = get_kst_now()
     now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
     
@@ -417,21 +417,23 @@ def process_user_speech(user_text: str):
     현재 한국 기준 일시: {now_str} (연도: {now_dt.year})
     들려온 대화: "{cleaned}"
 
-    판단 기준:
-    1. '만남, 약속, 회의, 진료, 마감, 특정 시간대의 할 일'처럼 [실제 캘린더 일정으로 등록할 만한 구체적인 내용]인 경우에만 type="calendar"로 분류하세요.
-       - start_iso는 반드시 'YYYY-MM-DDTHH:MM:SS+09:00' 형태로 계산하세요.
-       - time에는 읽기 쉬운 시간(예: '내일 14:00', '10/30 저녁 7시')을 작성하세요.
-       - title에는 일정 요약을 작성하세요.
-    2. 그 외의 단순 혼잣말, 일상 잡담, 생각, 의문문 등 캘린더에 등록할 가치가 없는 대화는 type="ignore"로 분류하세요.
+    규칙:
+    1. '회의', '미팅', '약속', '일정', '스케줄' 또는 특정 시간/날짜가 포함된 모든 요청은 무조건 type="calendar"로 분류하세요.
+       - 구체적인 시간 언급이 없다면 현재 시각 기준 1시간 뒤 또는 당일 기본 시간대로 start_iso를 잡으세요.
+       - start_iso는 초 단위와 +09:00을 포함한 'YYYY-MM-DDTHH:MM:SS+09:00' 형태여야 합니다.
+       - time에는 '오늘 15:00', '내일 14:00' 등 간결한 시간을 적으세요.
+       - title에는 '회의', '팀 미팅' 등 일정 명칭을 작성하세요.
+    2. 일정과 전혀 관련 없는 일상 잡담이나 감탄사만 type="ignore"로 분류하세요.
 
     출력 JSON:
-    {{"type": "calendar"|"ignore", "title": "일정 요약", "time": "시간 표시", "start_iso": "..."}}
+    {{"type": "calendar"|"ignore", "title": "일정 요약", "time": "시간 표시", "start_iso": "YYYY-MM-DDTHH:MM:SS+09:00"}}
     """
     res = call_gemini(prompt)
     if not res:
         return
 
-    # 캘린더에 적힐 만한 일정만 포착된 경우
+    time_tag = now_dt.strftime("%H:%M")
+    
     if res.get("type") == "calendar" and res.get("title"):
         title = res.get("title")
         time_display = res.get("time", "지정 시간")
@@ -441,16 +443,15 @@ def process_user_speech(user_text: str):
         if iso_str:
             success = add_event_to_google_calendar(title, iso_str)
         
-        time_tag = now_dt.strftime("%H:%M")
         if success:
             st.session_state.calendar_events.append({"time": time_display, "title": title})
-            # 일상 메모에만 조용히 저장
             st.session_state.daily_logs.append(f"[{time_tag}] 📅 캘린더 등록: {title} ({time_display})")
-            # 📳 진동 알림 플래그 켜기
             st.session_state.vibrate_trigger = True
         else:
             st.session_state.daily_logs.append(f"[{time_tag}] 📝 메모 보관: {title} ({time_display})")
             st.session_state.vibrate_trigger = True
+        
+        st.rerun()
 
 # ==========================================
 # 🌌 별빛 오라클 캔버스
@@ -687,7 +688,6 @@ if hidden_voice_data and not st.session_state.is_speaking:
             
         if (time.time() - st.session_state.speaking_finished_time) > 1.5:
             process_user_speech(real_text)
-            st.rerun()
 
 # ==========================================
 # ⚙️ 서랍 제어 패널
