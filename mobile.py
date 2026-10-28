@@ -95,7 +95,7 @@ SERVICE_ACCOUNT_FILE = 'service_account.json'
 SCOPES = ['https://www.googleapis.com/auth/calendar']
 
 # ==========================================
-# 📅 캘린더 서비스 인증 (로컬 파일 / 클라우드 Secrets 호환)
+# 📅 캘린더 서비스 인증
 # ==========================================
 @st.cache_resource(show_spinner=False)
 def get_cached_calendar_service():
@@ -142,7 +142,9 @@ def add_event_to_google_calendar(summary: str, iso_start_time: str, duration_hou
         print(f"\n[캘린더 등록 실패 상세 로그]: {e}\n")
         return False
 
-# CSS 스타일 정의
+# ==========================================
+# 🌌 CSS: 우주선 뷰포트 은하수 & 반응형 대칭 디자인
+# ==========================================
 st.markdown(
     """
 <style>
@@ -151,139 +153,174 @@ html, body, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
     color: #FFFFFF !important;
     overflow-x: hidden;
 }
+
+/* 🖥️ PC & 📱 모바일 반응형 중앙 대칭 컨테이너 */
 .block-container {
-    max-width: 420px !important;
+    max-width: 440px !important;
     margin: 0 auto !important;
-    padding-top: 3.5vh !important;
+    padding-top: 3vh !important;
     padding-bottom: 2vh !important;
 }
+
 .ambient-container {
     display: flex;
     flex-direction: column;
     justify-content: center;
     align-items: center;
-    height: 48vh;
+    height: 46vh;
     position: relative;
 }
+
+/* 🛸 우주선 원형 뷰포트 창틀 외벽 */
 .orb-stage {
     position: relative;
-    width: 240px;
-    height: 240px;
+    width: 220px;
+    height: 220px;
     display: flex;
     justify-content: center;
     align-items: center;
-}
-.core-orb {
-    width: 160px;
-    height: 160px;
     border-radius: 50%;
-    background: 
-        radial-gradient(1px 1px at 30px 35px, rgba(255, 255, 255, 0.95), transparent),
-        radial-gradient(1.8px 1.8px at 80px 40px, rgba(254, 240, 138, 0.95), transparent),
-        radial-gradient(1px 1px at 120px 35px, rgba(255, 255, 255, 0.8), transparent),
-        radial-gradient(2px 2px at 45px 90px, rgba(253, 230, 138, 0.9), transparent),
-        radial-gradient(1.2px 1.2px at 95px 100px, rgba(255, 255, 255, 0.85), transparent),
-        radial-gradient(1.6px 1.6px at 125px 85px, rgba(254, 243, 199, 0.8), transparent),
-        radial-gradient(1.2px 1.2px at 40px 125px, rgba(255, 255, 255, 0.75), transparent),
-        radial-gradient(2px 2px at 105px 125px, rgba(254, 240, 138, 0.85), transparent),
-        radial-gradient(circle, rgba(254, 243, 199, 0.45) 0%, rgba(217, 119, 6, 0.15) 50%, rgba(10, 10, 12, 0.85) 85%, transparent 100%);
-    box-shadow: 
-        0 0 45px rgba(254, 240, 138, 0.22),
-        inset 0 0 30px rgba(254, 243, 199, 0.28),
-        inset 0 0 15px rgba(255, 255, 255, 0.35);
-    border: 1px solid rgba(254, 240, 138, 0.25);
-    backdrop-filter: blur(4px);
-    animation: cosmicBreath 5s ease-in-out infinite alternate;
+    padding: 10px;
+    background: radial-gradient(circle, #020408 65%, #0f172a 88%, #1e293b 100%);
+    box-shadow: 0 0 40px rgba(0, 0, 0, 0.95), inset 0 0 20px rgba(0, 0, 0, 0.9);
+    border: 3px solid #1e2433;
+}
+
+/* 🪐 리얼 은하수 뷰포트 코어 */
+.core-orb {
+    width: 190px;
+    height: 190px;
+    border-radius: 50%;
     position: relative;
-    z-index: 5;
-    will-change: transform, opacity, box-shadow;
-    transition: all 0.8s ease;
+    overflow: hidden;
+    box-shadow: inset 0 0 30px rgba(0, 0, 0, 0.95), 0 0 25px rgba(254, 240, 138, 0.12);
+    border: 2px solid rgba(255, 255, 255, 0.1);
 }
 
-/* 2. 딥워크 모드 (깊은 심우주 코발트/인디고 은하수) */
-.core-deepwork {
+/* 창문 너머 천천히 흐르는 은하수 배경 */
+.galaxy-bg {
+    position: absolute;
+    top: -50%;
+    left: -50%;
+    width: 200%;
+    height: 200%;
     background: 
-        radial-gradient(1px 1px at 25px 35px, rgba(255, 255, 255, 0.95), transparent),
-        radial-gradient(1.8px 1.8px at 75px 45px, rgba(147, 197, 253, 0.95), transparent),
-        radial-gradient(2px 2px at 50px 95px, rgba(96, 165, 250, 0.9), transparent),
-        radial-gradient(1.5px 1.5px at 120px 85px, rgba(191, 219, 254, 0.8), transparent),
-        radial-gradient(2px 2px at 100px 125px, rgba(147, 197, 253, 0.85), transparent),
-        radial-gradient(circle, rgba(59, 130, 246, 0.45) 0%, rgba(30, 58, 138, 0.25) 50%, rgba(3, 7, 18, 0.85) 85%, transparent 100%) !important;
-    box-shadow: 
-        0 0 45px rgba(59, 130, 246, 0.28),
-        inset 0 0 30px rgba(59, 130, 246, 0.3),
-        inset 0 0 15px rgba(255, 255, 255, 0.25) !important;
-    border-color: rgba(96, 165, 250, 0.25) !important;
+        radial-gradient(1px 1px at 30px 40px, rgba(255, 255, 255, 0.95), transparent),
+        radial-gradient(1.5px 1.5px at 110px 70px, rgba(254, 243, 199, 0.95), transparent),
+        radial-gradient(1px 1px at 150px 130px, rgba(255, 255, 255, 0.8), transparent),
+        radial-gradient(2px 2px at 60px 170px, rgba(254, 240, 138, 0.9), transparent),
+        radial-gradient(1.2px 1.2px at 190px 210px, rgba(255, 255, 255, 0.85), transparent),
+        radial-gradient(1.8px 1.8px at 230px 100px, rgba(255, 255, 255, 0.95), transparent),
+        radial-gradient(1px 1px at 70px 90px, rgba(255, 255, 255, 0.75), transparent),
+        radial-gradient(1.5px 1.5px at 140px 180px, rgba(254, 243, 199, 0.85), transparent),
+        linear-gradient(45deg, 
+            transparent 30%, 
+            rgba(180, 125, 80, 0.28) 45%, 
+            rgba(254, 243, 199, 0.45) 50%, 
+            rgba(110, 135, 175, 0.35) 55%, 
+            transparent 70%
+        ),
+        radial-gradient(circle at 60% 40%, rgba(15, 23, 42, 0.95) 0%, #030712 85%);
+    animation: galaxyRotate 90s linear infinite;
 }
 
-/* 3. 말할 때 (신비로운 오로라 바이올렛 & 마젠타 펄스) */
-.core-active {
-    background: 
-        radial-gradient(1.5px 1.5px at 30px 30px, rgba(255, 255, 255, 1), transparent),
-        radial-gradient(2.2px 2.2px at 70px 45px, rgba(244, 114, 182, 0.95), transparent),
-        radial-gradient(1.5px 1.5px at 115px 35px, rgba(255, 255, 255, 0.9), transparent),
-        radial-gradient(2.5px 2.5px at 45px 95px, rgba(232, 121, 249, 1), transparent),
-        radial-gradient(1.8px 1.8px at 125px 85px, rgba(216, 180, 254, 0.9), transparent),
-        radial-gradient(2px 2px at 105px 130px, rgba(255, 255, 255, 0.95), transparent),
-        radial-gradient(circle, rgba(217, 70, 239, 0.5) 0%, rgba(126, 34, 206, 0.35) 50%, rgba(5, 5, 8, 0.85) 85%, transparent 100%) !important;
-    box-shadow: 
-        0 0 55px rgba(217, 70, 239, 0.45),
-        inset 0 0 35px rgba(192, 132, 252, 0.45),
-        inset 0 0 20px rgba(255, 255, 255, 0.4) !important;
-    border-color: rgba(232, 121, 249, 0.4) !important;
-    animation: cosmicSpeaking 1.8s ease-in-out infinite alternate !important;
+/* 🌟 중앙의 찬란한 십자 별빛 (Cross Star) */
+.star-cross {
+    position: absolute;
+    top: 50%;
+    left: 46%;
+    transform: translate(-50%, -50%);
+    width: 6px;
+    height: 6px;
+    background: #ffffff;
+    border-radius: 50%;
+    box-shadow: 0 0 14px 2px rgba(255, 255, 255, 0.95), 0 0 25px 6px rgba(254, 240, 138, 0.55);
+    animation: starTwinkle 3.5s ease-in-out infinite alternate;
 }
 
-/* 말할 때 퍼져나가는 사운드 파동 색상 */
+/* 십자 광원 수평 / 수직 광선 */
+.star-cross::before {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: -24px;
+    width: 54px;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.95), transparent);
+}
+.star-cross::after {
+    content: '';
+    position: absolute;
+    top: -24px;
+    left: 2px;
+    width: 2px;
+    height: 54px;
+    background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.95), transparent);
+}
+
+@keyframes galaxyRotate {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+@keyframes starTwinkle {
+    0% { transform: translate(-50%, -50%) scale(0.85); opacity: 0.7; filter: drop-shadow(0 0 5px #fff); }
+    100% { transform: translate(-50%, -50%) scale(1.2); opacity: 1; filter: drop-shadow(0 0 12px #fef08a); }
+}
+
+/* 말할 때 우주선의 오로라 반응 효과 */
+.core-active .galaxy-bg {
+    filter: hue-rotate(240deg) brightness(1.3);
+    transition: filter 0.8s ease;
+}
+.core-active .star-cross {
+    box-shadow: 0 0 16px 3px rgba(232, 121, 249, 1), 0 0 32px 8px rgba(192, 132, 252, 0.8);
+}
+
+/* 파동 리플 효과 */
 .sound-ripple {
-    border: 1.5px solid rgba(232, 121, 249, 0.6) !important;
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 190px;
+    height: 190px;
+    border-radius: 50%;
+    border: 2px solid rgba(232, 121, 249, 0.7);
+    z-index: 2;
+    pointer-events: none;
+    will-change: width, height, opacity;
+    animation: ripple-out 2.2s cubic-bezier(0, 0.2, 0.8, 1) infinite;
 }
+.ripple-2 { animation-delay: 0.7s; }
+.ripple-3 { animation-delay: 1.4s; }
 
-/* 애니메이션 키프레임 */
-@keyframes cosmicBreath {
-    0% {
-        transform: scale(0.96);
-        opacity: 0.85;
-        box-shadow: 0 0 35px rgba(254, 240, 138, 0.18), inset 0 0 22px rgba(254, 243, 199, 0.2);
-    }
-    100% {
-        transform: scale(1.03);
-        opacity: 0.98;
-        box-shadow: 0 0 60px rgba(254, 240, 138, 0.35), inset 0 0 32px rgba(254, 243, 199, 0.32);
-    }
+@keyframes ripple-out {
+    0% { width: 190px; height: 190px; opacity: 0.85; border-color: rgba(232, 121, 249, 0.85); }
+    100% { width: 330px; height: 330px; opacity: 0; border-color: rgba(147, 51, 234, 0); }
 }
-
-@keyframes cosmicSpeaking {
-    0% { transform: scale(0.96); opacity: 0.9; filter: brightness(1.0); }
-    100% { transform: scale(1.07); opacity: 1; filter: brightness(1.2); }
-}
-
-/* 상태 텍스트 색상 */
-.status-idle { color: #fef08a; } /* 샴페인 옐로우 */
-.status-deepwork { color: #60a5fa; } /* 딥블루 */
-.status-active { color: #f472b6; font-weight: 600; } /* 오로라 핑크 */
 
 .ambient-status {
-    margin-top: 24px;
+    margin-top: 22px;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     font-size: 0.9rem;
     letter-spacing: 0.14em;
     text-align: center;
     font-weight: 500;
 }
-.status-idle { color: #60A5FA; }
-.status-life { color: #34D399; }
-.status-active { color: #C084FC; font-weight: 600; }
+.status-idle { color: #fef08a; }
+.status-deepwork { color: #60a5fa; }
+.status-active { color: #f472b6; font-weight: 600; }
 
 .sub-caption {
     font-size: 0.75rem;
-    color: #4B5563;
+    color: #4b5563;
     margin-top: 5px;
     text-align: center;
 }
 .speech-sub {
     text-align: center;
-    color: #E2E8F0;
+    color: #e2e8f0;
     font-size: 0.93rem;
     margin-top: 15px;
     min-height: 24px;
@@ -292,7 +329,7 @@ html, body, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
 }
 .silent-banner {
     text-align: center;
-    color: #C084FC;
+    color: #f472b6;
     font-size: 0.82rem;
     margin-top: 12px;
 }
@@ -301,7 +338,7 @@ html, body, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
     border: none !important;
 }
 details > summary {
-    color: #4B5563 !important;
+    color: #4b5563 !important;
     font-size: 0.75rem !important;
     justify-content: center !important;
     list-style: none !important;
@@ -311,11 +348,16 @@ details > summary::-webkit-details-marker {
 }
 .stButton > button {
     background-color: transparent !important;
-    border: 1px solid #1F2937 !important;
-    color: #6B7280 !important;
+    border: 1px solid #1f2937 !important;
+    color: #9ca3af !important;
     border-radius: 20px !important;
     font-size: 0.75rem !important;
     width: 100%;
+    transition: all 0.2s ease;
+}
+.stButton > button:hover {
+    border-color: #fef08a !important;
+    color: #fef08a !important;
 }
 
 /* 입력창 테두리 정리 */
@@ -331,7 +373,7 @@ div[data-baseweb="base-input"] {
 .stTextInput input {
     background-color: #050505 !important;
     border: 1px solid #262626 !important;
-    color: #FFFFFF !important;
+    color: #ffffff !important;
     border-radius: 14px !important;
     font-size: 0.85rem !important;
     text-align: center !important;
@@ -341,7 +383,7 @@ div[data-baseweb="base-input"] {
 }
 
 .stTextInput input:focus {
-    border: 1.5px solid #EF4444 !important;
+    border: 1.5px solid #ef4444 !important;
     box-shadow: 0 0 8px rgba(239, 68, 68, 0.4) !important;
     outline: none !important;
 }
@@ -495,20 +537,32 @@ def analyze_vision_and_speak(image_bytes: bytes):
             st.session_state.audio_b64 = create_audio_b64(speech)
             st.session_state.is_speaking = True
 
-# UI 렌더링
+# ==========================================
+# 🪐 UI 렌더링부: 우주선 뷰포트 은하수 & 별빛
+# ==========================================
+active_class = "core-active" if st.session_state.is_speaking else ""
 if st.session_state.is_speaking:
-    orb_elements = '<div class="sound-ripple"></div><div class="sound-ripple ripple-2"></div><div class="sound-ripple ripple-3"></div><div class="core-orb core-active"></div>'
     status_text = "개입 안내 전달 중"
     status_class = "ambient-status status-active"
+    ripples = '<div class="sound-ripple"></div><div class="sound-ripple ripple-2"></div><div class="sound-ripple ripple-3"></div>'
 else:
-    core_theme = "core-orb core-life" if st.session_state.app_mode == "일상 라이프 케어" else "core-orb"
-    orb_elements = f'<div class="{core_theme}"></div>'
     status_text = f"{st.session_state.app_mode} 자율 관찰 중"
-    status_class = "ambient-status status-life" if st.session_state.app_mode == "일상 라이프 케어" else "ambient-status status-idle"
+    status_class = "ambient-status status-idle" if st.session_state.app_mode == "일상 라이프 케어" else "ambient-status status-deepwork"
+    ripples = ""
+
+orb_html = f"""
+<div class="orb-stage">
+    {ripples}
+    <div class="core-orb {active_class}">
+        <div class="galaxy-bg"></div>
+        <div class="star-cross"></div>
+    </div>
+</div>
+"""
 
 st.markdown(
     f'<div class="ambient-container">'
-    f'<div class="orb-stage">{orb_elements}</div>'
+    f'{orb_html}'
     f'<div class="{status_class}">{status_text}</div>'
     f'<div class="sub-caption">Autonomous Ambient Core</div>'
     f'</div>',
@@ -520,7 +574,7 @@ if st.session_state.is_speaking and st.session_state.audio_b64:
     audio_tag = f'<audio autoplay style="display:none;"><source src="data:audio/mp3;base64,{st.session_state.audio_b64}" type="audio/mp3"></audio>'
     st.markdown(audio_tag, unsafe_allow_html=True)
     
-    # ⚡ 딜레이 최적화 (어미 잘림 방지 + 대기 최소화)
+    # 어미 잘림 방지 + 대기 최소화 딜레이
     text_len = len(st.session_state.speech_text)
     safe_duration = max(2.2, (text_len * 0.19) + 0.8)
     time.sleep(safe_duration)
@@ -561,8 +615,8 @@ continuous_voice_js = """
 
         recognition.onstart = function() {
             btn.innerHTML = "🟢 경청 중 (주변 감지)";
-            btn.style.borderColor = "#34D399";
-            btn.style.color = "#34D399";
+            btn.style.borderColor = "#fef08a";
+            btn.style.color = "#fef08a";
             btn.style.boxShadow = "none";
         };
 
@@ -585,7 +639,7 @@ continuous_voice_js = """
                 const finalSentence = (speechBuffer + " " + currentSpeech).trim();
                 if (finalSentence.length >= 4) {
                     btn.innerHTML = "⚡ 입력 접수됨 · 분석 중...";
-                    btn.style.boxShadow = "0 0 10px rgba(56, 189, 248, 0.4)";
+                    btn.style.boxShadow = "0 0 10px rgba(254, 240, 138, 0.4)";
                     const inputField = window.parent.document.querySelector('input[data-testid="stTextInputRootElement"] input');
                     if (inputField) {
                         inputField.value = finalSentence;
@@ -598,8 +652,8 @@ continuous_voice_js = """
                 setTimeout(() => {
                     if (shouldListen) {
                         btn.innerHTML = "🟢 경청 중 (주변 감지)";
-                        btn.style.borderColor = "#34D399";
-                        btn.style.color = "#34D399";
+                        btn.style.borderColor = "#fef08a";
+                        btn.style.color = "#fef08a";
                         btn.style.boxShadow = "none";
                     }
                 }, 1000);
