@@ -124,7 +124,7 @@ def get_cached_calendar_service():
         else:
             return None
         return build('calendar', 'v3', credentials=creds, cache_discovery=False)
-    except Exception as e:
+    except Exception:
         return None
 
 def get_calendar_events_for_date(target_date: datetime.date):
@@ -155,7 +155,7 @@ def get_calendar_events_for_date(target_date: datetime.date):
             else:
                 formatted.append(f"종일: {summary}")
         return formatted
-    except Exception as e:
+    except Exception:
         return []
 
 def add_event_to_google_calendar(summary: str, start_dt: datetime.datetime, duration_hours: int = 1):
@@ -182,31 +182,33 @@ def add_event_to_google_calendar(summary: str, start_dt: datetime.datetime, dura
         return False, err_msg
 
 # ==========================================
-# 🤖 Gemini API 호출
+# 🤖 Gemini API 호출 (3.x 세대 교차 방어)
 # ==========================================
 def call_gemini(prompt: str) -> dict:
     if not client:
         return None
-    model_name = "gemini-3.8-flash"
-    for attempt in range(3):
-        try:
-            res = client.models.generate_content(
-                model=model_name,
-                contents=[prompt],
-                config={
-                    "response_mime_type": "application/json",
-                    "temperature": 0.1
-                }
-            )
-            return json.loads(res.text)
-        except Exception as e:
-            err_msg = str(e)
-            if "503" in err_msg or "UNAVAILABLE" in err_msg:
-                time.sleep(1.0 * (attempt + 1))
-                continue
-            st.session_state["voice_debug_log"] = f"Gemini 오류: {err_msg}"
-            return None
-    st.session_state["voice_debug_log"] = "Gemini 3.8 일시 과부하로 재시도 실패"
+    
+    active_models = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.6-flash"]
+    
+    for model_name in active_models:
+        for attempt in range(2):
+            try:
+                res = client.models.generate_content(
+                    model=model_name,
+                    contents=[prompt],
+                    config={
+                        "response_mime_type": "application/json",
+                    }
+                )
+                return json.loads(res.text)
+            except Exception as e:
+                err_msg = str(e)
+                if "503" in err_msg or "UNAVAILABLE" in err_msg:
+                    time.sleep(0.5)
+                    continue
+                break
+                
+    st.session_state["voice_debug_log"] = "Gemini 모델 응답 실패"
     return None
 
 def create_audio_b64(text: str) -> str:
@@ -318,15 +320,32 @@ def process_user_speech(user_text: str):
         st.rerun()
 
 # ==========================================
-# 🌌 UI 렌더링
+# 🌌 UI 스타일링 (작업 중 화면 어두워짐 완전 차단)
 # ==========================================
 st.markdown(
     """
 <style>
+/* 1. 전체 화면 기본 배경 및 폰트 */
 html, body, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
     background-color: #000000 !important;
     color: #FFFFFF !important;
 }
+
+/* 2. Streamlit 갱신/진행 중 화면 흐려짐(Dimming) 및 로딩 레이어 제거 */
+[data-testid="stAppViewContainer"] > section:first-child {
+    opacity: 1 !important;
+}
+[data-testid="stStatusWidget"] {
+    display: none !important;
+}
+div.stSpinner > div {
+    border-top-color: #fef08a !important;
+}
+.stApp [data-testid="stAppViewBlockContainer"] {
+    opacity: 1 !important;
+    transition: none !important;
+}
+
 .block-container {
     max-width: 440px !important;
     margin: 0 auto !important;
@@ -375,6 +394,7 @@ div[data-testid="stTextInput"] { display: none !important; }
 
 is_active_js = "true" if st.session_state.is_speaking else "false"
 
+# 🌌 활발하게 춤추는 원형 스파클 캔버스 (대화/진행 중 대폭 활성화)
 star_wave_canvas_html = f"""
 <div style="display: flex; justify-content: center; align-items: center; width: 100%; height: 240px; position: relative;">
     <canvas id="starWaveCanvas" width="240" height="240" style="background: transparent;"></canvas>
@@ -383,7 +403,7 @@ star_wave_canvas_html = f"""
 <script>
     const canvas = document.getElementById('starWaveCanvas');
     const ctx = canvas.getContext('2d');
-    const isSpeaking = {is_active_js};
+    let isSpeaking = {is_active_js};
 
     const numPoints = 85; 
     const baseRadius = 78;
@@ -393,7 +413,7 @@ star_wave_canvas_html = f"""
     for (let i = 0; i < numPoints; i++) {{
         particles.push({{
             baseAngle: (i / numPoints) * Math.PI * 2,
-            size: Math.random() * 1.8 + 0.8,
+            size: Math.random() * 2.0 + 0.9,
             freq: Math.random() * 3 + 2,
             phase: Math.random() * Math.PI * 2,
             alpha: Math.random() * 0.5 + 0.5
@@ -405,51 +425,56 @@ star_wave_canvas_html = f"""
         const cx = canvas.width / 2;
         const cy = canvas.height / 2;
 
-        angleOffset += isSpeaking ? 0.035 : 0.012;
+        // 진행/말하는 중일 때 회전 속도를 3배 이상 끌어올림
+        angleOffset += isSpeaking ? 0.045 : 0.012;
 
         ctx.save();
         ctx.translate(cx, cy);
         
-        const coreGlow = isSpeaking ? "rgba(244, 114, 182, 0.4)" : "rgba(254, 240, 138, 0.25)";
-        const radGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, 45);
+        // 중심 코어 글로우 (활성화 시 네온 핑크 펄스)
+        const coreGlow = isSpeaking ? "rgba(244, 114, 182, 0.55)" : "rgba(254, 240, 138, 0.25)";
+        const radGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, isSpeaking ? 55 : 45);
         radGrad.addColorStop(0, coreGlow);
         radGrad.addColorStop(1, "transparent");
         ctx.fillStyle = radGrad;
         ctx.beginPath();
-        ctx.arc(0, 0, 45, 0, Math.PI * 2);
+        ctx.arc(0, 0, isSpeaking ? 55 : 45, 0, Math.PI * 2);
         ctx.fill();
 
-        const beamColor = isSpeaking ? "rgba(244, 114, 182, 0.8)" : "rgba(255, 255, 255, 0.85)";
+        // 십자 광채 빔 (활성화 시 크기 확장)
+        const beamColor = isSpeaking ? "rgba(244, 114, 182, 0.95)" : "rgba(255, 255, 255, 0.85)";
+        const beamLen = isSpeaking ? 22 : 16;
         ctx.strokeStyle = beamColor;
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = isSpeaking ? 1.8 : 1.2;
         ctx.beginPath();
-        ctx.moveTo(-16, 0); ctx.lineTo(16, 0);
-        ctx.moveTo(0, -16); ctx.lineTo(0, 16);
+        ctx.moveTo(-beamLen, 0); ctx.lineTo(beamLen, 0);
+        ctx.moveTo(0, -beamLen); ctx.lineTo(0, beamLen);
         ctx.stroke();
 
         ctx.fillStyle = "#ffffff";
         ctx.beginPath();
-        ctx.arc(0, 0, 2.5, 0, Math.PI * 2);
+        ctx.arc(0, 0, isSpeaking ? 3.5 : 2.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
+        // 흩날리는 별무리 스파클 (활성화 시 진폭을 18px로 대폭 키워 춤추듯 생동감 부여)
         particles.forEach((p) => {{
-            const wave = Math.sin(p.baseAngle * 4 + angleOffset * p.freq + p.phase) * (isSpeaking ? 14 : 6);
-            const secondaryWave = Math.cos(p.baseAngle * 2 - angleOffset * 2) * (isSpeaking ? 6 : 3);
+            const wave = Math.sin(p.baseAngle * 4 + angleOffset * p.freq + p.phase) * (isSpeaking ? 18 : 6);
+            const secondaryWave = Math.cos(p.baseAngle * 3 - angleOffset * 3) * (isSpeaking ? 9 : 3);
             const r = baseRadius + wave + secondaryWave;
             
-            const currentAngle = p.baseAngle + (angleOffset * 0.3);
+            const currentAngle = p.baseAngle + (angleOffset * 0.4);
             const x = cx + Math.cos(currentAngle) * r;
             const y = cy + Math.sin(currentAngle) * r;
 
             ctx.save();
             ctx.beginPath();
-            ctx.arc(x, y, p.size, 0, Math.PI * 2);
+            ctx.arc(x, y, isSpeaking ? p.size * 1.3 : p.size, 0, Math.PI * 2);
 
             if (isSpeaking) {{
                 ctx.fillStyle = `rgba(244, 114, 182, ${{p.alpha}})`;
-                ctx.shadowColor = '#e879f9';
-                ctx.shadowBlur = 8;
+                ctx.shadowColor = '#f43f5e';
+                ctx.shadowBlur = 10;
             }} else {{
                 ctx.fillStyle = `rgba(254, 243, 199, ${{p.alpha}})`;
                 ctx.shadowColor = '#fef08a';
