@@ -177,85 +177,91 @@ html, body, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
     width: 160px;
     height: 160px;
     border-radius: 50%;
-    /* 성운 배경과 은은한 별빛 입자들 (다중 방사형 그래디언트) */
     background: 
-        radial-gradient(1px 1px at 25px 35px, rgba(255, 255, 255, 0.95), transparent),
-        radial-gradient(1.5px 1.5px at 70px 45px, rgba(200, 230, 255, 0.9), transparent),
-        radial-gradient(1px 1px at 115px 30px, rgba(255, 255, 255, 0.8), transparent),
-        radial-gradient(2px 2px at 45px 95px, rgba(220, 240, 255, 0.95), transparent),
-        radial-gradient(1.2px 1.2px at 90px 105px, rgba(255, 255, 255, 0.85), transparent),
-        radial-gradient(1.5px 1.5px at 130px 80px, rgba(200, 230, 255, 0.75), transparent),
-        radial-gradient(1px 1px at 30px 125px, rgba(255, 255, 255, 0.7), transparent),
-        radial-gradient(2px 2px at 105px 130px, rgba(230, 245, 255, 0.9), transparent),
-        radial-gradient(1.2px 1.2px at 60px 65px, rgba(255, 255, 255, 0.85), transparent),
-        radial-gradient(circle, rgba(56, 189, 248, 0.45) 0%, rgba(30, 58, 138, 0.3) 50%, rgba(3, 7, 18, 0.85) 85%, transparent 100%);
+        radial-gradient(1px 1px at 30px 35px, rgba(255, 255, 255, 0.95), transparent),
+        radial-gradient(1.8px 1.8px at 80px 40px, rgba(254, 240, 138, 0.95), transparent),
+        radial-gradient(1px 1px at 120px 35px, rgba(255, 255, 255, 0.8), transparent),
+        radial-gradient(2px 2px at 45px 90px, rgba(253, 230, 138, 0.9), transparent),
+        radial-gradient(1.2px 1.2px at 95px 100px, rgba(255, 255, 255, 0.85), transparent),
+        radial-gradient(1.6px 1.6px at 125px 85px, rgba(254, 243, 199, 0.8), transparent),
+        radial-gradient(1.2px 1.2px at 40px 125px, rgba(255, 255, 255, 0.75), transparent),
+        radial-gradient(2px 2px at 105px 125px, rgba(254, 240, 138, 0.85), transparent),
+        radial-gradient(circle, rgba(254, 243, 199, 0.45) 0%, rgba(217, 119, 6, 0.15) 50%, rgba(10, 10, 12, 0.85) 85%, transparent 100%);
     box-shadow: 
-        0 0 45px rgba(56, 189, 248, 0.25),
-        inset 0 0 30px rgba(56, 189, 248, 0.3),
-        inset 0 0 15px rgba(255, 255, 255, 0.2);
-    border: 1px solid rgba(255, 255, 255, 0.12);
+        0 0 45px rgba(254, 240, 138, 0.22),
+        inset 0 0 30px rgba(254, 243, 199, 0.28),
+        inset 0 0 15px rgba(255, 255, 255, 0.35);
+    border: 1px solid rgba(254, 240, 138, 0.25);
     backdrop-filter: blur(4px);
-    animation: starlightBreath 5s ease-in-out infinite alternate;
+    animation: cosmicBreath 5s ease-in-out infinite alternate;
     position: relative;
     z-index: 5;
     will-change: transform, opacity, box-shadow;
     transition: all 0.8s ease;
 }
 
-/* 일상 라이프 케어 모드 (은은한 에메랄드 은하수) */
-.core-life {
+/* 2. 딥워크 모드 (깊은 심우주 코발트/인디고 은하수) */
+.core-deepwork {
     background: 
-        radial-gradient(1px 1px at 30px 30px, rgba(255, 255, 255, 0.95), transparent),
-        radial-gradient(1.5px 1.5px at 75px 40px, rgba(209, 250, 229, 0.9), transparent),
-        radial-gradient(1.2px 1.2px at 110px 45px, rgba(255, 255, 255, 0.8), transparent),
-        radial-gradient(2px 2px at 50px 100px, rgba(255, 255, 255, 0.95), transparent),
-        radial-gradient(1.5px 1.5px at 120px 90px, rgba(167, 243, 208, 0.8), transparent),
-        radial-gradient(1px 1px at 35px 120px, rgba(255, 255, 255, 0.75), transparent),
-        radial-gradient(2px 2px at 95px 125px, rgba(209, 250, 229, 0.9), transparent),
-        radial-gradient(circle, rgba(52, 211, 153, 0.45) 0%, rgba(6, 78, 59, 0.3) 50%, rgba(3, 7, 18, 0.85) 85%, transparent 100%) !important;
+        radial-gradient(1px 1px at 25px 35px, rgba(255, 255, 255, 0.95), transparent),
+        radial-gradient(1.8px 1.8px at 75px 45px, rgba(147, 197, 253, 0.95), transparent),
+        radial-gradient(2px 2px at 50px 95px, rgba(96, 165, 250, 0.9), transparent),
+        radial-gradient(1.5px 1.5px at 120px 85px, rgba(191, 219, 254, 0.8), transparent),
+        radial-gradient(2px 2px at 100px 125px, rgba(147, 197, 253, 0.85), transparent),
+        radial-gradient(circle, rgba(59, 130, 246, 0.45) 0%, rgba(30, 58, 138, 0.25) 50%, rgba(3, 7, 18, 0.85) 85%, transparent 100%) !important;
     box-shadow: 
-        0 0 45px rgba(52, 211, 153, 0.25),
-        inset 0 0 30px rgba(52, 211, 153, 0.3),
-        inset 0 0 15px rgba(255, 255, 255, 0.2) !important;
-    border-color: rgba(52, 211, 153, 0.2) !important;
+        0 0 45px rgba(59, 130, 246, 0.28),
+        inset 0 0 30px rgba(59, 130, 246, 0.3),
+        inset 0 0 15px rgba(255, 255, 255, 0.25) !important;
+    border-color: rgba(96, 165, 250, 0.25) !important;
 }
 
-/* 음성 출력 중일 때 (은은하게 빛이 번져나가는 오로라 성단) */
+/* 3. 말할 때 (신비로운 오로라 바이올렛 & 마젠타 펄스) */
 .core-active {
     background: 
-        radial-gradient(1px 1px at 25px 35px, rgba(255, 255, 255, 1), transparent),
-        radial-gradient(2px 2px at 70px 45px, rgba(243, 232, 255, 0.95), transparent),
-        radial-gradient(1.5px 1.5px at 115px 30px, rgba(255, 255, 255, 0.9), transparent),
-        radial-gradient(2px 2px at 45px 95px, rgba(255, 255, 255, 1), transparent),
-        radial-gradient(1.5px 1.5px at 130px 80px, rgba(233, 213, 255, 0.85), transparent),
+        radial-gradient(1.5px 1.5px at 30px 30px, rgba(255, 255, 255, 1), transparent),
+        radial-gradient(2.2px 2.2px at 70px 45px, rgba(244, 114, 182, 0.95), transparent),
+        radial-gradient(1.5px 1.5px at 115px 35px, rgba(255, 255, 255, 0.9), transparent),
+        radial-gradient(2.5px 2.5px at 45px 95px, rgba(232, 121, 249, 1), transparent),
+        radial-gradient(1.8px 1.8px at 125px 85px, rgba(216, 180, 254, 0.9), transparent),
         radial-gradient(2px 2px at 105px 130px, rgba(255, 255, 255, 0.95), transparent),
-        radial-gradient(circle, rgba(192, 132, 252, 0.55) 0%, rgba(88, 28, 135, 0.35) 50%, rgba(3, 7, 18, 0.85) 85%, transparent 100%) !important;
+        radial-gradient(circle, rgba(217, 70, 239, 0.5) 0%, rgba(126, 34, 206, 0.35) 50%, rgba(5, 5, 8, 0.85) 85%, transparent 100%) !important;
     box-shadow: 
-        0 0 55px rgba(168, 85, 247, 0.4),
-        inset 0 0 35px rgba(192, 132, 252, 0.4),
-        inset 0 0 20px rgba(255, 255, 255, 0.3) !important;
-    border-color: rgba(192, 132, 252, 0.35) !important;
-    animation: starlightSpeaking 2.2s ease-in-out infinite alternate !important;
+        0 0 55px rgba(217, 70, 239, 0.45),
+        inset 0 0 35px rgba(192, 132, 252, 0.45),
+        inset 0 0 20px rgba(255, 255, 255, 0.4) !important;
+    border-color: rgba(232, 121, 249, 0.4) !important;
+    animation: cosmicSpeaking 1.8s ease-in-out infinite alternate !important;
 }
 
-/* 별무리들이 은은하게 숨쉬듯 깜빡이는 애니메이션 */
-@keyframes starlightBreath {
+/* 말할 때 퍼져나가는 사운드 파동 색상 */
+.sound-ripple {
+    border: 1.5px solid rgba(232, 121, 249, 0.6) !important;
+}
+
+/* 애니메이션 키프레임 */
+@keyframes cosmicBreath {
     0% {
         transform: scale(0.96);
         opacity: 0.85;
-        box-shadow: 0 0 35px rgba(56, 189, 248, 0.2), inset 0 0 25px rgba(56, 189, 248, 0.2);
+        box-shadow: 0 0 35px rgba(254, 240, 138, 0.18), inset 0 0 22px rgba(254, 243, 199, 0.2);
     }
     100% {
         transform: scale(1.03);
         opacity: 0.98;
-        box-shadow: 0 0 60px rgba(56, 189, 248, 0.38), inset 0 0 35px rgba(56, 189, 248, 0.35);
+        box-shadow: 0 0 60px rgba(254, 240, 138, 0.35), inset 0 0 32px rgba(254, 243, 199, 0.32);
     }
 }
 
-@keyframes starlightSpeaking {
-    0% { transform: scale(0.97); opacity: 0.88; }
-    100% { transform: scale(1.06); opacity: 1; filter: brightness(1.1); }
+@keyframes cosmicSpeaking {
+    0% { transform: scale(0.96); opacity: 0.9; filter: brightness(1.0); }
+    100% { transform: scale(1.07); opacity: 1; filter: brightness(1.2); }
 }
+
+/* 상태 텍스트 색상 */
+.status-idle { color: #fef08a; } /* 샴페인 옐로우 */
+.status-deepwork { color: #60a5fa; } /* 딥블루 */
+.status-active { color: #f472b6; font-weight: 600; } /* 오로라 핑크 */
 
 .ambient-status {
     margin-top: 24px;
