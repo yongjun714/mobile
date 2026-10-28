@@ -4,19 +4,13 @@ import io
 import json
 import os
 import time
+import uuid
 import requests
 from google import genai
 from google.genai import types
 from gtts import gTTS
 import streamlit as st
 import streamlit.components.v1 as components
-
-# 검증된 네이티브 음성 인식 모듈
-try:
-    from streamlit_mic_recorder import speech_to_text
-    STT_AVAILABLE = True
-except ImportError:
-    STT_AVAILABLE = False
 
 # 캘린더 모듈
 try:
@@ -69,6 +63,8 @@ defaults = {
     "daily_logs": [],
     "calendar_events": [],
     "cal_debug_err": "초기화 대기 중",
+    "last_processed_payload": "",
+    "speaking_finished_time": 0.0,
 }
 for k, v in defaults.items():
     if k not in st.session_state:
@@ -199,7 +195,7 @@ def add_event_to_google_calendar(summary: str, iso_start_time: str, duration_hou
         return False
 
 # ==========================================
-# 🌌 CSS 스타일 (세련된 미니멀 다크)
+# 🌌 CSS 스타일 (버튼 없는 순수 오라클)
 # ==========================================
 st.markdown(
     """
@@ -222,14 +218,14 @@ html, body, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
     flex-direction: column;
     justify-content: center;
     align-items: center;
-    margin-top: 10px;
+    margin-top: 25px;
     position: relative;
 }
 
 .ambient-status {
-    margin-top: 16px;
+    margin-top: 18px;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    font-size: 0.9rem;
+    font-size: 0.95rem;
     letter-spacing: 0.14em;
     text-align: center;
     font-weight: 500;
@@ -241,17 +237,17 @@ html, body, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
 .sub-caption {
     font-size: 0.75rem;
     color: #4b5563;
-    margin-top: 4px;
+    margin-top: 6px;
     text-align: center;
 }
 .speech-sub {
     text-align: center;
     color: #e2e8f0;
-    font-size: 0.93rem;
-    margin-top: 14px;
-    min-height: 24px;
+    font-size: 0.95rem;
+    margin-top: 18px;
+    min-height: 28px;
     padding: 0 20px;
-    line-height: 1.55;
+    line-height: 1.6;
 }
 .silent-banner {
     text-align: center;
@@ -259,6 +255,7 @@ html, body, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
     font-size: 0.82rem;
     margin-top: 12px;
 }
+
 [data-testid="stExpander"] {
     background-color: transparent !important;
     border: none !important;
@@ -279,18 +276,11 @@ details > summary::-webkit-details-marker {
     border-radius: 20px !important;
     font-size: 0.75rem !important;
     width: 100%;
-    transition: all 0.2s ease;
-}
-.stButton > button:hover {
-    border-color: #fef08a !important;
-    color: #fef08a !important;
 }
 
-/* 마이크 버튼 컨테이너 정렬 */
-div:has(> iframe[title="streamlit_mic_recorder.speech_to_text"]) {
-    display: flex;
-    justify-content: center;
-    margin-top: 15px;
+/* 히든 통신 브릿지 완전 은닉 */
+div[data-testid="stTextInput"] {
+    display: none !important;
 }
 </style>
 """,
@@ -304,10 +294,9 @@ def create_audio_b64(text: str) -> str:
     fp.seek(0)
     return base64.b64encode(fp.read()).decode()
 
-def call_gemini(prompt: str, image_part=None, system_instruction=None) -> dict:
+def call_gemini(prompt: str, system_instruction=None) -> dict:
     if not client:
         return None
-    contents = [prompt] if not image_part else [image_part, prompt]
     config = {
         "response_mime_type": "application/json",
         "temperature": 0.3
@@ -318,7 +307,7 @@ def call_gemini(prompt: str, image_part=None, system_instruction=None) -> dict:
     try:
         res = client.models.generate_content(
             model="gemini-2.5-flash",
-            contents=contents,
+            contents=[prompt],
             config=config
         )
         return json.loads(res.text)
@@ -404,23 +393,23 @@ def trigger_evening_recap():
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
 
-# 🎙️ 전체 음성 명령 라우터
+# 🎙️ 전체 음성 명령 처리기
 def process_user_speech(user_text: str):
     cleaned = user_text.strip()
     if len(cleaned) < 2:
         return
 
-    # 1. 모닝 브리핑 음성 명령
+    # 1. 모닝 브리핑
     if any(k in cleaned for k in ["모닝 브리핑", "오늘 일정", "아침 브리핑", "날씨 알려줘", "일정 브리핑", "오늘 뭐 있어"]):
         trigger_morning_briefing()
         return
 
-    # 2. 데일리 리캡 음성 명령
+    # 2. 데일리 리캡
     if any(k in cleaned for k in ["데일리 리캡", "내일 일정", "저녁 리캡", "하루 정리", "내일 뭐 있어", "리캡"]):
         trigger_evening_recap()
         return
 
-    # 3. 캘린더 등록 또는 일반 메모 판단
+    # 3. 일정 등록 또는 일반 메모 판단
     now_str = get_kst_now().strftime("%Y-%m-%d %H:%M:%S")
     prompt = f"""
     현재 한국 일시: {now_str}
@@ -549,7 +538,7 @@ if st.session_state.is_speaking:
     status_text = "개입 안내 전달 중"
     status_class = "ambient-status status-active"
 else:
-    status_text = f"{st.session_state.app_mode} 자율 관찰 중"
+    status_text = f"{st.session_state.app_mode} 상시 자율 경청 중"
     status_class = "ambient-status status-idle" if st.session_state.app_mode == "일상 라이프 케어" else "ambient-status status-deepwork"
 
 st.markdown('<div class="ambient-container">', unsafe_allow_html=True)
@@ -561,18 +550,24 @@ st.markdown(
     unsafe_allow_html=True
 )
 
+# ==========================================
+# 🗣️ 음성 출력 및 반복 루프 완벽 차단 로직
+# ==========================================
 if st.session_state.is_speaking and st.session_state.audio_b64:
     st.markdown(f'<div class="speech-sub">🗣️ "{st.session_state.speech_text}"</div>', unsafe_allow_html=True)
     audio_tag = f'<audio autoplay style="display:none;"><source src="data:audio/mp3;base64,{st.session_state.audio_b64}" type="audio/mp3"></audio>'
     st.markdown(audio_tag, unsafe_allow_html=True)
     
+    # 음성 길이만큼만 지연
     text_len = len(st.session_state.speech_text)
     safe_duration = max(2.2, (text_len * 0.21) + 1.2)
     time.sleep(safe_duration)
     
+    # ⚡ 1회 재생 후 상태를 완전히 초기화하여 무한 반복 원천 차단
     st.session_state.is_speaking = False
     st.session_state.speech_text = ""
     st.session_state.audio_b64 = ""
+    st.session_state.speaking_finished_time = time.time()
     st.rerun()
 
 if st.session_state.silent_alert:
@@ -580,26 +575,105 @@ if st.session_state.silent_alert:
     st.session_state.silent_alert = ""
 
 # ==========================================
-# 🎙️ 공식 Streamlit 마이크 컴포넌트 (100% 정상 전달)
+# 🎙️ 무인 상시 청취 엔진 (버튼 없이 자동 시작)
 # ==========================================
-st.write("<div style='height: 10px;'></div>", unsafe_allow_html=True)
-if STT_AVAILABLE:
-    spoken_text = speech_to_text(
-        start_prompt="🎙️ 말씀하시려면 클릭하세요",
-        stop_prompt="🛑 듣는 중... (완료 시 클릭)",
-        language="ko",
-        key="native_mic_recorder"
-    )
-    if spoken_text and not st.session_state.is_speaking:
-        process_user_speech(spoken_text)
-        st.rerun()
-else:
-    st.caption("⚠️ streamlit-mic-recorder 라이브러리가 설치되지 않았습니다.")
+is_speaking_js = "true" if st.session_state.is_speaking else "false"
+
+continuous_headless_voice_js = f"""
+<script>
+    let recognition = null;
+    let speechBuffer = "";
+    let speechTimer = null;
+    const isSpeaking = {is_speaking_js};
+
+    function sendPayloadToStreamlit(text) {{
+        // 고유 타임스탬프와 함께 전송하여 중복 트리거 방지
+        const payload = Date.now() + "|||" + text;
+        const inputField = window.parent.document.querySelector('input[aria-label="hidden_voice_carrier"]');
+        if (!inputField) return;
+
+        const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+        nativeSetter.call(inputField, payload);
+        inputField.dispatchEvent(new Event('input', {{ bubbles: true }}));
+        inputField.dispatchEvent(new Event('change', {{ bubbles: true }}));
+        inputField.dispatchEvent(new KeyboardEvent('keydown', {{'key': 'Enter', 'bubbles': true}}));
+    }}
+
+    function startListening() {{
+        if (isSpeaking) return; // 비서가 말할 때는 자기 목소리 듣지 않음
+
+        if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {{
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            recognition = new SpeechRecognition();
+            recognition.lang = 'ko-KR';
+            recognition.continuous = true;
+            recognition.interimResults = true;
+
+            recognition.onresult = function(event) {{
+                let currentSpeech = "";
+                for (let i = event.resultIndex; i < event.results.length; ++i) {{
+                    if (event.results[i].isFinal) {{
+                        speechBuffer += " " + event.results[i][0].transcript.trim();
+                    }} else {{
+                        currentSpeech += event.results[i][0].transcript;
+                    }}
+                }}
+
+                clearTimeout(speechTimer);
+                speechTimer = setTimeout(() => {{
+                    const finalSentence = (speechBuffer + " " + currentSpeech).trim();
+                    if (finalSentence.length >= 2) {{
+                        sendPayloadToStreamlit(finalSentence);
+                    }}
+                    speechBuffer = "";
+                }}, 1100);
+            }};
+
+            recognition.onend = function() {{
+                if (!isSpeaking) {{
+                    try {{ recognition.start(); }} catch(e) {{}}
+                }}
+            }};
+
+            try {{ recognition.start(); }} catch(e) {{}}
+        }}
+    }}
+
+    // 화면 로드 즉시 무인 상시 청취 시작
+    setTimeout(startListening, 300);
+</script>
+"""
+components.html(continuous_headless_voice_js, height=0, width=0)
+
+# ==========================================
+# 🔒 단일 통신 브릿지 (중복 무한 반복 차단)
+# ==========================================
+hidden_voice_data = st.text_input(
+    "hidden_voice_carrier",
+    key="hidden_voice_carrier",
+    label_visibility="collapsed"
+)
+
+# 새로운 음성이 들어왔고, 말하는 중이 아니며, 비서가 말을 끝낸 직후(1.5초 쿨타임)가 아닐 때만 처리
+if hidden_voice_data and not st.session_state.is_speaking:
+    if hidden_voice_data != st.session_state.last_processed_payload:
+        st.session_state.last_processed_payload = hidden_voice_data
+        
+        # 페이로드 분리 (타임스탬프|||음성텍스트)
+        if "|||" in hidden_voice_data:
+            _, real_text = hidden_voice_data.split("|||", 1)
+        else:
+            real_text = hidden_voice_data
+            
+        # 비서 발화 종료 직후 1.5초 이내 잔여 에코는 무시
+        if (time.time() - st.session_state.speaking_finished_time) > 1.5:
+            process_user_speech(real_text)
+            st.rerun()
 
 # ==========================================
 # ⚙️ 서랍 제어 패널
 # ==========================================
-st.write("<div style='height: 10px;'></div>", unsafe_allow_html=True)
+st.write("<div style='height: 20px;'></div>", unsafe_allow_html=True)
 with st.expander("⚙️ Controls & Sync Panel", expanded=False):
     auto_status = "자동 판별 중" if not st.session_state.mode_manual_override else "수동 고정 모드"
     st.write(f"현재 상태: `{auto_status}` | 대상: `{TARGET_CALENDAR_ID}`")
