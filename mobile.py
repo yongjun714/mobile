@@ -290,12 +290,13 @@ def create_audio_b64(text: str) -> str:
     fp.seek(0)
     return base64.b64encode(fp.read()).decode()
 
+# 최신 모델명 gemini-3.8-flash 적용
 def call_gemini(prompt: str) -> dict:
     if not client:
         return None
     try:
         res = client.models.generate_content(
-            model="gemini-2.5-flash",
+            model="gemini-3.8-flash",
             contents=[prompt],
             config={
                 "response_mime_type": "application/json",
@@ -361,7 +362,7 @@ def trigger_evening_recap():
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
 
-# 🎙️ 음성 분석기: 일정 파싱 및 등록 강화
+# 🎙️ 음성 분석기: 일정 파싱 및 등록
 def process_user_speech(user_text: str):
     cleaned = user_text.strip()
     if len(cleaned) < 2:
@@ -416,7 +417,6 @@ def process_user_speech(user_text: str):
         title = res.get("title", "회의")
         time_display = res.get("time_str", "지정 시간")
 
-        # 안전한 datetime 객체 생성 (포맷 파싱 에러 방지)
         try:
             year = int(res.get("year", now_dt.year))
             month = int(res.get("month", now_dt.month))
@@ -567,7 +567,7 @@ if st.session_state.vibrate_trigger:
     components.html(vibrate_js, height=0, width=0)
     st.session_state.vibrate_trigger = False
 
-# 브리핑 음성 재생 로직
+# 브리핑 음성 재생
 if st.session_state.is_speaking and st.session_state.audio_b64:
     st.markdown(f'<div class="speech-sub">🗣️ "{st.session_state.speech_text}"</div>', unsafe_allow_html=True)
     audio_tag = f'<audio autoplay style="display:none;"><source src="data:audio/mp3;base64,{st.session_state.audio_b64}" type="audio/mp3"></audio>'
