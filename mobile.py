@@ -58,6 +58,7 @@ defaults = {
     "speech_text": "",
     "audio_b64": "",
     "daily_logs": [],
+    "todo_items": [],  # 📋 할 일 / 메모할 것들 전용 보관함
     "calendar_events": [],
     "cal_debug_err": "연결 준비 완료",
     "last_processed_payload": "",
@@ -311,21 +312,21 @@ def trigger_evening_recap():
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
 
+# 💡 최근 메모/생각 음성 확인 (To-Do 목록 기준)
 def trigger_read_recent_memos():
-    memos = [log for log in st.session_state.daily_logs if "💡 생각:" in log]
-    if not memos:
-        speech = "현재 기록된 메모나 생각이 없습니다."
+    todos = st.session_state.todo_items
+    if not todos:
+        speech = "현재 기록된 할 일이나 메모할 항목이 없습니다."
     else:
-        recent = memos[-3:]
-        cleaned_memos = [m.split("💡 생각:")[1].strip() for m in recent]
-        memo_str = ", ".join(cleaned_memos)
+        recent = todos[-3:]
+        memo_str = ", ".join([t['content'] for t in recent])
         prompt = f"""
-        사용자의 최근 메모 목록: {memo_str}
-        위 메모들을 바탕으로 '최근 남겨주신 메모는 다음과 같습니다...' 형태로 자연스럽고 간결한 1~2문장의 음성 안내를 작성하세요.
+        사용자의 최근 할 일/메모 목록: {memo_str}
+        위 항목들을 바탕으로 '남겨두신 메모할 항목은 다음과 같습니다...' 형태로 자연스럽고 간결한 1~2문장의 음성 안내를 작성하세요.
         JSON: {{"speech": "..."}}
         """
         res = call_gemini(prompt)
-        speech = res.get("speech") if (res and res.get("speech")) else f"최근 남겨주신 메모는 {memo_str} 입니다."
+        speech = res.get("speech") if (res and res.get("speech")) else f"남겨두신 메모할 항목은 {memo_str} 입니다."
         
     st.session_state.speech_text = speech
     st.session_state.audio_b64 = create_audio_b64(speech)
@@ -350,7 +351,7 @@ def process_user_speech(user_text: str):
         return
 
     # ⚡ 2. 로컬 패스트 트랙: 최근 메모 확인
-    if any(k in cleaned for k in ["메모 알려줘", "메모 확인", "생각 확인", "아까 뭐라고 메모", "메모 뭐 있어", "생각 뭐 있어", "메모 읽어줘"]):
+    if any(k in cleaned for k in ["메모 알려줘", "메모 확인", "생각 확인", "아까 뭐라고 메모", "메모 뭐 있어", "생각 뭐 있어", "메모 읽어줘", "할일 확인", "할 일 확인"]):
         trigger_read_recent_memos()
         st.rerun()
         return
@@ -366,13 +367,15 @@ def process_user_speech(user_text: str):
         st.rerun()
         return
 
-    # ⚡ 4. 초고속 로컬 패스트 트랙: 명확한 메모 종결형
+    # ⚡ 4. 초고속 로컬 패스트 트랙: 명확한 메모 종결형 (~하기, ~할 것, ~사기, ~가기 등)
     fast_memo_suffixes = ("하기", "할 것", "사기", "보내기", "확인하기", "챙기기", "보기", "내기", "먹기", "가기")
     if cleaned.endswith(fast_memo_suffixes) and not any(kw in cleaned for kw in ["취소", "삭제", "타이머", "알람"]):
         now_tag = get_kst_now().strftime("%H:%M")
-        st.session_state.daily_logs.append(f"[{now_tag}] 💡 생각: {cleaned}")
+        # To-Do 전용 보관함과 일상 로그 모두에 기록
+        st.session_state.todo_items.append({"content": cleaned, "time": now_tag})
+        st.session_state.daily_logs.append(f"[{now_tag}] 📋 메모 추가: {cleaned}")
         st.session_state.vibrate_pattern = "[80]"
-        st.session_state["voice_debug_log"] += f" -> [초고속] 생각 저장: '{cleaned}'"
+        st.session_state["voice_debug_log"] += f" -> [초고속] To-Do 저장: '{cleaned}'"
         st.rerun()
         return
 
@@ -412,7 +415,7 @@ def process_user_speech(user_text: str):
     음성 입력: "{cleaned}"
 
     지침:
-    1. [메모/생각]: '~해야지', '~해야겠다', '~사야 돼', '~챙겨야지', '~잊지 말기', '~할 예정' 같은 개인적인 할 일/다짐/혼잣말 표현이거나 '메모', '생각', '아이디어' 포함 시 => type="memo", content에 요약.
+    1. [메모/생각/할일]: '~해야지', '~해야겠다', '~사야 돼', '~챙겨야지', '~잊지 말기', '~가야지', '다이소 가기' 같은 개인적인 할 일/다짐/혼잣말 표현이거나 '메모', '생각', '할일' 포함 시 => type="memo", content에 요약.
     2. [타이머]: '타이머' 또는 'X분/초 뒤' 요청이면 type="timer", seconds에 대기 초.
     3. [알람]: '알람' 또는 'X시에 깨워줘' 요청이면 type="alarm", seconds에 남은 초, time_str="07:00".
     4. [캘린더]: 시간/날짜 명시된 공식 미팅, 회의, 약속, 병원 예약만 type="calendar".
@@ -439,13 +442,15 @@ def process_user_speech(user_text: str):
 
     req_type = res.get("type")
 
-    # 💡 빠른 메모 / 생각 캡처
+    # 💡 빠른 메모 / 생각 / 할 일 캡처
     if req_type == "memo":
         memo_content = res.get("content") or res.get("title") or cleaned
         now_tag = now_dt.strftime("%H:%M")
-        st.session_state.daily_logs.append(f"[{now_tag}] 💡 생각: {memo_content}")
+        # To-Do 전용 보관함과 일상 로그 모두에 기록
+        st.session_state.todo_items.append({"content": memo_content, "time": now_tag})
+        st.session_state.daily_logs.append(f"[{now_tag}] 📋 메모 추가: {memo_content}")
         st.session_state.vibrate_pattern = "[80]"
-        st.session_state["voice_debug_log"] += f" -> 생각 저장 완료: '{memo_content}'"
+        st.session_state["voice_debug_log"] += f" -> To-Do 저장 완료: '{memo_content}'"
         st.rerun()
         return
 
@@ -625,11 +630,9 @@ star_wave_canvas_html = f"""
         inputField.dispatchEvent(new KeyboardEvent('keydown', {{'key': 'Enter', 'bubbles': true}}));
     }}
 
-    // ⚡ 원(캔버스) 클릭 이벤트: 울리는 알람/타이머 소리를 즉시 0초 만에 정지
     canvas.addEventListener('click', function(e) {{
         requestScreenWakeLock();
 
-        // 1. 브라우저 레벨에서 울리고 있는 알람/타이머 비프음 루프를 즉각 강제 정지
         if (window.parent && window.parent.activeAlarmInterval) {{
             clearInterval(window.parent.activeAlarmInterval);
             window.parent.activeAlarmInterval = null;
@@ -638,19 +641,17 @@ star_wave_canvas_html = f"""
             clearInterval(window.activeAlarmInterval);
             window.activeAlarmInterval = null;
         }}
-        if ('vibrate' in navigator) navigator.vibrate(0); // 진동도 즉시 끔
+        if ('vibrate' in navigator) navigator.vibrate(0);
 
         const currentTime = new Date().getTime();
         const tapLength = currentTime - lastTapTime;
         clearTimeout(tapTimeout);
 
         if (tapLength < 350 && tapLength > 0) {{
-            // 더블 탭: 모닝 브리핑
             if ('vibrate' in navigator) navigator.vibrate(30);
             sendTapAction("모닝 브리핑");
             e.preventDefault();
         }} else {{
-            // 1회 탭: 즉각 무음 처리 및 백엔드 해제 명령 전송
             tapTimeout = setTimeout(() => {{
                 if ('vibrate' in navigator) navigator.vibrate(30);
                 sendTapAction("알람 꺼");
@@ -990,6 +991,14 @@ with st.expander("⚙️ Controls & Sync Panel", expanded=False):
     st.markdown("**🎙️ 음성 인식 진단 상태**")
     st.code(st.session_state.get("voice_debug_log", "기록 없음"), language="text")
 
+    # 📋 [새로 추가] 메모할 것들 / 할 일 전용 모아보기 보드
+    st.markdown("**📋 메모할 것들 (To-Do List)**")
+    if st.session_state.todo_items:
+        for item in reversed(st.session_state.todo_items):
+            st.markdown(f"- `[ ]` **{item['content']}** <span style='color: #6b7280; font-size: 0.8rem;'>({item['time']})</span>", unsafe_allow_html=True)
+    else:
+        st.caption("기록된 할 일이나 메모가 없습니다. ('다이소 가기', '건전지 사기' 등)")
+
     st.markdown("**📅 구글 캘린더 실시간 일정 현황**")
     kst_today = get_kst_now().date()
     today_live_events = get_calendar_events_for_date(kst_today)
@@ -1006,9 +1015,9 @@ with st.expander("⚙️ Controls & Sync Panel", expanded=False):
     else:
         st.caption(f"오늘({kst_today.strftime('%m/%d')}) 등록된 캘린더 일정이 없습니다.")
     
-    st.markdown("**📝 축적된 일상 메모**")
+    st.markdown("**📝 전체 일상 로그 기록**")
     if st.session_state.daily_logs:
         for log in reversed(st.session_state.daily_logs):
             st.write(f"- {log}")
     else:
-        st.caption("기록된 일정이 아직 없습니다.")
+        st.caption("기록된 로그가 아직 없습니다.")
