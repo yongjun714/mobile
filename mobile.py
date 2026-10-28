@@ -111,6 +111,41 @@ def get_cached_calendar_service():
         print(f"[서비스 계정 오류] {e}")
         return None
 
+# ==========================================
+# 📅 캘린더 실제 일정 조회 (오늘/내일 Fetch)
+# ==========================================
+def get_calendar_events_for_date(target_date: datetime.date):
+    service = get_cached_calendar_service()
+    if not service:
+        return [f"{ev['time']} : {ev['title']}" for ev in st.session_state.calendar_events]
+    
+    try:
+        start_dt = datetime.datetime.combine(target_date, datetime.time.min).isoformat() + "Z"
+        end_dt = datetime.datetime.combine(target_date, datetime.time.max).isoformat() + "Z"
+
+        events_result = service.events().list(
+            calendarId=TARGET_CALENDAR_ID,
+            timeMin=start_dt,
+            timeMax=end_dt,
+            singleEvents=True,
+            orderBy='startTime'
+        ).execute()
+        
+        items = events_result.get('items', [])
+        formatted = []
+        for item in items:
+            summary = item.get('summary', '제목 없는 일정')
+            start = item.get('start', {}).get('dateTime', item.get('start', {}).get('date', ''))
+            if "T" in start:
+                t_str = start.split("T")[1][:5]
+                formatted.append(f"{t_str} {summary}")
+            else:
+                formatted.append(f"종일: {summary}")
+        return formatted
+    except Exception as e:
+        print(f"[캘린더 조회 실패]: {e}")
+        return []
+
 def add_event_to_google_calendar(summary: str, iso_start_time: str, duration_hours: int = 1):
     service = get_cached_calendar_service()
     if not service:
@@ -137,7 +172,7 @@ def add_event_to_google_calendar(summary: str, iso_start_time: str, duration_hou
         return False
 
 # ==========================================
-# 🌌 CSS 스타일 정의 (미니멀 반응형)
+# 🌌 CSS 스타일 (반응형 다크)
 # ==========================================
 st.markdown(
     """
@@ -361,22 +396,60 @@ def process_user_speech(user_text: str):
         st.session_state.daily_logs.append(f"[{datetime.datetime.now().strftime('%H:%M')}] {res.get('title', cleaned)}")
         st.session_state.silent_alert = "📝 일상 메모 기록됨"
 
+# ☀️ 개편된 모닝 브리핑: 오늘 실시간 날씨 + 오늘 구글 캘린더 일정
 def trigger_morning_briefing():
-    cal_str = "\n".join([f"- {ev['time']} : {ev['title']}" for ev in st.session_state.calendar_events]) or "오늘 등록된 주요 일정이 없습니다."
+    today = datetime.datetime.now().date()
+    today_events = get_calendar_events_for_date(today)
+    
+    if today_events:
+        cal_str = "\n".join([f"- {ev}" for ev in today_events])
+    else:
+        cal_str = "오늘 예정된 일정이 없습니다."
+        
     weather = get_live_weather()
-    prompt = f"[일정]:\n{cal_str}\n[날씨]: {weather}\n아침 브리핑: 2문장 이내. JSON: {{\"speech\": \"...\"}}"
+    prompt = f"""
+    당신은 자비스와 같은 상시 비서 에이전트입니다.
+    [오늘 날씨]: {weather}
+    [오늘 구글 캘린더 일정]:
+    {cal_str}
+
+    규칙:
+    - 오늘 날씨와 오늘 예정된 일정을 자연스럽게 묶어서 브리핑해 주세요.
+    - 활기차고 정중한 한국어 2~3문장 이내로 작성하세요.
+    - JSON 출력: {{"speech": "..."}}
+    """
     res = call_gemini(prompt)
-    speech = res.get("speech") if res else f"좋은 아침입니다. {weather}. 오늘 하루도 힘차게 시작해 보세요."
+    speech = res.get("speech") if res else f"좋은 아침입니다. {weather}. 오늘 하루도 계획된 일정을 차근차근 진행해 보세요."
     st.session_state.speech_text = speech
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
 
+# 🌙 개편된 데일리 리캡: 내일 있을 구글 캘린더 일정 미리 안내
 def trigger_evening_recap():
-    memo_str = "\n".join(st.session_state.daily_logs) or "특별한 메모 없음"
-    cal_str = "\n".join([f"- {ev['time']} : {ev['title']}" for ev in st.session_state.calendar_events]) or "내일 예정된 주요 일정이 없습니다."
-    prompt = f"[메모]:\n{memo_str}\n[일정]:\n{cal_str}\n저녁 리캡: 2문장 작성. JSON: {{\"speech\": \"...\"}}"
+    tomorrow = datetime.datetime.now().date() + datetime.timedelta(days=1)
+    tomorrow_events = get_calendar_events_for_date(tomorrow)
+    
+    if tomorrow_events:
+        cal_str = "\n".join([f"- {ev}" for ev in tomorrow_events])
+    else:
+        cal_str = "내일 예정된 주요 일정이 없습니다."
+        
+    memo_str = "\n".join(st.session_state.daily_logs[-3:]) or "기록된 특별 메모 없음"
+    
+    prompt = f"""
+    당신은 자비스와 같은 상시 비서 에이전트입니다.
+    [오늘 축적된 메모]:
+    {memo_str}
+    [내일 예정된 구글 캘린더 일정]:
+    {cal_str}
+
+    규칙:
+    - 오늘 하루의 노고를 위로하고, '내일 예정된 일정'을 미리 짚어주어 내일을 편안하게 대비할 수 있도록 안내하세요.
+    - 차분하고 정중한 한국어 2~3문장 이내로 작성하세요.
+    - JSON 출력: {{"speech": "..."}}
+    """
     res = call_gemini(prompt)
-    speech = res.get("speech") if res else "오늘 하루도 수고 많으셨습니다. 편안한 밤 보내세요."
+    speech = res.get("speech") if res else "오늘 하루도 수고 많으셨습니다. 내일 예정된 일정을 위해 편안한 밤 보내세요."
     st.session_state.speech_text = speech
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
@@ -414,7 +487,6 @@ star_wave_canvas_html = f"""
     const baseRadius = 78;
     let angleOffset = 0;
 
-    // 미세 별 점 입자들 초기화
     const particles = [];
     for (let i = 0; i < numPoints; i++) {{
         particles.push({{
@@ -433,7 +505,7 @@ star_wave_canvas_html = f"""
 
         angleOffset += isSpeaking ? 0.035 : 0.012;
 
-        // 1. 은은한 중앙 십자 1등성 별 (Cross Star)
+        // 중앙 십자 1등성 별
         ctx.save();
         ctx.translate(cx, cy);
         
@@ -446,7 +518,6 @@ star_wave_canvas_html = f"""
         ctx.arc(0, 0, 45, 0, Math.PI * 2);
         ctx.fill();
 
-        // 십자 광선
         const beamColor = isSpeaking ? "rgba(244, 114, 182, 0.8)" : "rgba(255, 255, 255, 0.85)";
         ctx.strokeStyle = beamColor;
         ctx.lineWidth = 1.2;
@@ -461,7 +532,7 @@ star_wave_canvas_html = f"""
         ctx.fill();
         ctx.restore();
 
-        // 2. 점점점 별무리 파동 궤도 렌더링
+        // 점점점 별무리 파동
         particles.forEach((p) => {{
             const wave = Math.sin(p.baseAngle * 4 + angleOffset * p.freq + p.phase) * (isSpeaking ? 14 : 6);
             const secondaryWave = Math.cos(p.baseAngle * 2 - angleOffset * 2) * (isSpeaking ? 6 : 3);
@@ -476,12 +547,10 @@ star_wave_canvas_html = f"""
             ctx.arc(x, y, p.size, 0, Math.PI * 2);
 
             if (isSpeaking) {{
-                // 말할 때 오로라 핑크/퍼플 입자
                 ctx.fillStyle = `rgba(244, 114, 182, ${{p.alpha}})`;
                 ctx.shadowColor = '#e879f9';
                 ctx.shadowBlur = 8;
             }} else {{
-                // 평상시 은은한 샴페인 화이트/골드 별 점
                 ctx.fillStyle = `rgba(254, 243, 199, ${{p.alpha}})`;
                 ctx.shadowColor = '#fef08a';
                 ctx.shadowBlur = 4;
@@ -520,6 +589,7 @@ if st.session_state.is_speaking and st.session_state.audio_b64:
     audio_tag = f'<audio autoplay style="display:none;"><source src="data:audio/mp3;base64,{st.session_state.audio_b64}" type="audio/mp3"></audio>'
     st.markdown(audio_tag, unsafe_allow_html=True)
     
+    # ⚡ 지정된 말하기 딜레이 적용
     text_len = len(st.session_state.speech_text)
     safe_duration = max(2.2, (text_len * 0.21) + 1.2)
     time.sleep(safe_duration)
@@ -691,12 +761,13 @@ with st.expander("⚙️ Controls & Sync Panel", expanded=False):
             st.rerun()
 
     st.markdown("---")
-    st.markdown("**📅 연동된 캘린더 일정**")
-    if st.session_state.calendar_events:
-        for ev in st.session_state.calendar_events:
-            st.write(f"- `{ev['time']}` : {ev['title']}")
+    st.markdown("**📅 구글 캘린더 실시간 일정 현황**")
+    today_live_events = get_calendar_events_for_date(datetime.datetime.now().date())
+    if today_live_events:
+        for ev in today_live_events:
+            st.write(f"- `{ev}`")
     else:
-        st.caption("등록된 일정이 아직 없습니다.")
+        st.caption("오늘 등록된 캘린더 일정이 없습니다.")
     
     st.markdown("**📝 축적된 일상 메모**")
     if st.session_state.daily_logs:
