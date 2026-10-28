@@ -182,7 +182,7 @@ def add_event_to_google_calendar(summary: str, start_dt: datetime.datetime, dura
         return False, err_msg
 
 # ==========================================
-# 🤖 Gemini API 호출 (3.x 세대 교차 방어)
+# 🤖 Gemini API 호출
 # ==========================================
 def call_gemini(prompt: str) -> dict:
     if not client:
@@ -256,14 +256,19 @@ def process_user_speech(user_text: str):
         return
     st.session_state["voice_debug_log"] = f"입력: '{cleaned}'"
 
-    if any(k in cleaned for k in ["모닝 브리핑", "오늘 일정", "아침 브리핑", "날씨 알려줘", "일정 브리핑", "오늘 뭐 있어"]):
+    # 1. 브리핑 키워드 매칭
+    if any(k in cleaned for k in ["모닝 브리핑", "오늘 일정", "오늘일정", "아침 브리핑", "날씨 알려줘", "일정 브리핑", "오늘 뭐 있어"]):
         trigger_morning_briefing()
+        st.rerun()
         return
 
-    if any(k in cleaned for k in ["데일리 리캡", "내일 일정", "저녁 리캡", "하루 정리", "내일 뭐 있어", "리캡"]):
+    # 2. 리캡 키워드 매칭
+    if any(k in cleaned for k in ["데일리 리캡", "내일 일정", "내일일정", "저녁 리캡", "하루 정리", "내일 뭐 있어", "리캡"]):
         trigger_evening_recap()
+        st.rerun()
         return
 
+    # 3. 캘린더 등록
     now_dt = get_kst_now()
     now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -320,30 +325,30 @@ def process_user_speech(user_text: str):
         st.rerun()
 
 # ==========================================
-# 🌌 UI 스타일링 (작업 중 화면 어두워짐 완전 차단)
+# 🌌 UI 스타일링
 # ==========================================
 st.markdown(
     """
 <style>
-/* 1. 전체 화면 기본 배경 및 폰트 */
-html, body, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
+html, body, [data-testid="stAppViewContainer"], [data-testid="stHeader"], [data-testid="stToolbar"] {
     background-color: #000000 !important;
     color: #FFFFFF !important;
+    opacity: 1 !important;
 }
 
-/* 2. Streamlit 갱신/진행 중 화면 흐려짐(Dimming) 및 로딩 레이어 제거 */
-[data-testid="stAppViewContainer"] > section:first-child {
+div[data-testid="stAppViewBlockContainer"],
+div[data-testid="stVerticalBlock"],
+div[data-testid="stElementContainer"],
+div[data-testid="stAppViewContainer"] section,
+.main {
     opacity: 1 !important;
-}
-[data-testid="stStatusWidget"] {
-    display: none !important;
-}
-div.stSpinner > div {
-    border-top-color: #fef08a !important;
-}
-.stApp [data-testid="stAppViewBlockContainer"] {
-    opacity: 1 !important;
+    filter: none !important;
     transition: none !important;
+}
+
+div[data-testid="stStatusWidget"],
+div[data-testid="stToastContainer"] {
+    display: none !important;
 }
 
 .block-container {
@@ -383,8 +388,8 @@ div.stSpinner > div {
     padding: 0 20px;
     line-height: 1.6;
 }
-[data-testid="stExpander"] { background-color: transparent !important; border: none !important; }
-details > summary { color: #4b5563 !important; font-size: 0.75rem !important; justify-content: center !important; }
+[data-testid="stExpander"] { background-color: transparent !important; border: 1px solid #1f2937 !important; border-radius: 12px !important; }
+details > summary { color: #9ca3af !important; font-size: 0.75rem !important; justify-content: center !important; }
 .stButton > button { background-color: transparent !important; border: 1px solid #1f2937 !important; color: #9ca3af !important; border-radius: 20px !important; width: 100%; }
 div[data-testid="stTextInput"] { display: none !important; }
 </style>
@@ -394,7 +399,7 @@ div[data-testid="stTextInput"] { display: none !important; }
 
 is_active_js = "true" if st.session_state.is_speaking else "false"
 
-# 🌌 활발하게 춤추는 원형 스파클 캔버스 (대화/진행 중 대폭 활성화)
+# 🌌 원형 스파클 캔버스
 star_wave_canvas_html = f"""
 <div style="display: flex; justify-content: center; align-items: center; width: 100%; height: 240px; position: relative;">
     <canvas id="starWaveCanvas" width="240" height="240" style="background: transparent;"></canvas>
@@ -413,7 +418,7 @@ star_wave_canvas_html = f"""
     for (let i = 0; i < numPoints; i++) {{
         particles.push({{
             baseAngle: (i / numPoints) * Math.PI * 2,
-            size: Math.random() * 2.0 + 0.9,
+            size: Math.random() * 2.2 + 0.9,
             freq: Math.random() * 3 + 2,
             phase: Math.random() * Math.PI * 2,
             alpha: Math.random() * 0.5 + 0.5
@@ -425,13 +430,11 @@ star_wave_canvas_html = f"""
         const cx = canvas.width / 2;
         const cy = canvas.height / 2;
 
-        // 진행/말하는 중일 때 회전 속도를 3배 이상 끌어올림
         angleOffset += isSpeaking ? 0.045 : 0.012;
 
         ctx.save();
         ctx.translate(cx, cy);
         
-        // 중심 코어 글로우 (활성화 시 네온 핑크 펄스)
         const coreGlow = isSpeaking ? "rgba(244, 114, 182, 0.55)" : "rgba(254, 240, 138, 0.25)";
         const radGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, isSpeaking ? 55 : 45);
         radGrad.addColorStop(0, coreGlow);
@@ -441,7 +444,6 @@ star_wave_canvas_html = f"""
         ctx.arc(0, 0, isSpeaking ? 55 : 45, 0, Math.PI * 2);
         ctx.fill();
 
-        // 십자 광채 빔 (활성화 시 크기 확장)
         const beamColor = isSpeaking ? "rgba(244, 114, 182, 0.95)" : "rgba(255, 255, 255, 0.85)";
         const beamLen = isSpeaking ? 22 : 16;
         ctx.strokeStyle = beamColor;
@@ -457,10 +459,9 @@ star_wave_canvas_html = f"""
         ctx.fill();
         ctx.restore();
 
-        // 흩날리는 별무리 스파클 (활성화 시 진폭을 18px로 대폭 키워 춤추듯 생동감 부여)
         particles.forEach((p) => {{
-            const wave = Math.sin(p.baseAngle * 4 + angleOffset * p.freq + p.phase) * (isSpeaking ? 18 : 6);
-            const secondaryWave = Math.cos(p.baseAngle * 3 - angleOffset * 3) * (isSpeaking ? 9 : 3);
+            const wave = Math.sin(p.baseAngle * 4 + angleOffset * p.freq + p.phase) * (isSpeaking ? 20 : 6);
+            const secondaryWave = Math.cos(p.baseAngle * 3 - angleOffset * 3) * (isSpeaking ? 10 : 3);
             const r = baseRadius + wave + secondaryWave;
             
             const currentAngle = p.baseAngle + (angleOffset * 0.4);
@@ -469,7 +470,7 @@ star_wave_canvas_html = f"""
 
             ctx.save();
             ctx.beginPath();
-            ctx.arc(x, y, isSpeaking ? p.size * 1.3 : p.size, 0, Math.PI * 2);
+            ctx.arc(x, y, isSpeaking ? p.size * 1.35 : p.size, 0, Math.PI * 2);
 
             if (isSpeaking) {{
                 ctx.fillStyle = `rgba(244, 114, 182, ${{p.alpha}})`;
@@ -508,17 +509,39 @@ if st.session_state.vibrate_trigger:
     components.html("<script>if ('vibrate' in navigator) navigator.vibrate([200, 100, 200]);</script>", height=0, width=0)
     st.session_state.vibrate_trigger = False
 
+# ==========================================
+# 🔊 브라우저 자동 재생 차단 해제형 오디오 플레이어
+# ==========================================
 if st.session_state.is_speaking and st.session_state.audio_b64:
     st.markdown(f'<div class="speech-sub">🗣️ "{st.session_state.speech_text}"</div>', unsafe_allow_html=True)
-    st.markdown(f'<audio autoplay style="display:none;"><source src="data:audio/mp3;base64,{st.session_state.audio_b64}" type="audio/mp3"></audio>', unsafe_allow_html=True)
+    
+    # 브라우저 Autoplay 보안 정책을 Web Audio Context로 우회 실행
+    audio_player_js = f"""
+    <script>
+        const audioSrc = "data:audio/mp3;base64,{st.session_state.audio_b64}";
+        const audio = new Audio(audioSrc);
+        audio.play().catch(function(e) {{
+            // 만약 브라우저가 막았다면 음소거 해제 후 즉시 강제 재생 시도
+            audio.muted = false;
+            audio.play();
+        }});
+    </script>
+    """
+    components.html(audio_player_js, height=0, width=0)
+    
     text_len = len(st.session_state.speech_text)
-    time.sleep(max(2.2, (text_len * 0.21) + 1.2))
+    safe_duration = max(2.5, (text_len * 0.22) + 1.2)
+    time.sleep(safe_duration)
+    
     st.session_state.is_speaking = False
     st.session_state.speech_text = ""
     st.session_state.audio_b64 = ""
     st.session_state.speaking_finished_time = time.time()
     st.rerun()
 
+# ==========================================
+# 🎙️ 무인 상시 청취 엔진
+# ==========================================
 is_speaking_js = "true" if st.session_state.is_speaking else "false"
 continuous_headless_voice_js = f"""
 <script>
@@ -564,7 +587,7 @@ continuous_headless_voice_js = f"""
                         sendPayloadToStreamlit(finalSentence);
                     }}
                     speechBuffer = "";
-                }}, 1100);
+                }}, 1000);
             }};
 
             recognition.onend = function() {{
@@ -588,6 +611,7 @@ if hidden_voice_data and not st.session_state.is_speaking:
         if (time.time() - st.session_state.speaking_finished_time) > 1.5:
             process_user_speech(real_text)
 
+# 서랍 제어 패널
 st.write("<div style='height: 20px;'></div>", unsafe_allow_html=True)
 with st.expander("⚙️ Controls & Sync Panel", expanded=False):
     auto_status = "자동 판별 중" if not st.session_state.mode_manual_override else "수동 고정 모드"
