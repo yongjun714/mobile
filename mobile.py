@@ -53,6 +53,7 @@ defaults = {
     "mode_manual_override": False,
     "daily_logs": [],
     "calendar_events": [],
+    "cal_debug_err": "초기화 대기 중",
 }
 for k, v in defaults.items():
     if k not in st.session_state:
@@ -94,34 +95,42 @@ def get_live_weather(lat=37.5665, lon=126.9780):
 SERVICE_ACCOUNT_FILE = 'service_account.json'
 SCOPES = ['https://www.googleapis.com/auth/calendar']
 
+# ==========================================
+# 📅 캘린더 서비스 인증 및 오류 디버깅 보강
+# ==========================================
 @st.cache_resource(show_spinner=False)
 def get_cached_calendar_service():
     if not CALENDAR_AVAILABLE:
+        st.session_state["cal_debug_err"] = "googleapiclient 모듈이 설치되지 않음"
         return None
     try:
         if "gcp_service_account" in st.secrets:
             creds_dict = dict(st.secrets["gcp_service_account"])
+            # TOML 줄바꿈 역슬래시 이스케이프 보정
+            if "private_key" in creds_dict:
+                creds_dict["private_key"] = creds_dict["private_key"].replace("\\n", "\n")
             creds = service_account.Credentials.from_service_account_info(creds_dict, scopes=SCOPES)
         elif os.path.exists(SERVICE_ACCOUNT_FILE):
             creds = service_account.Credentials.from_service_account_file(SERVICE_ACCOUNT_FILE, scopes=SCOPES)
         else:
+            st.session_state["cal_debug_err"] = "Secrets의 [gcp_service_account]를 찾을 수 없음"
             return None
         return build('calendar', 'v3', credentials=creds, cache_discovery=False)
     except Exception as e:
-        print(f"[서비스 계정 오류] {e}")
+        err_msg = str(e)
+        st.session_state["cal_debug_err"] = f"인증 실패: {err_msg}"
+        print(f"[서비스 계정 인증 예외]: {err_msg}")
         return None
 
-# ==========================================
-# 📅 캘린더 실제 일정 조회 (오늘/내일 Fetch)
-# ==========================================
 def get_calendar_events_for_date(target_date: datetime.date):
     service = get_cached_calendar_service()
     if not service:
         return [f"{ev['time']} : {ev['title']}" for ev in st.session_state.calendar_events]
     
     try:
-        start_dt = datetime.datetime.combine(target_date, datetime.time.min).isoformat() + "Z"
-        end_dt = datetime.datetime.combine(target_date, datetime.time.max).isoformat() + "Z"
+        # KST(UTC+9) 기준 당일 00:00:00 ~ 23:59:59 타임스탬프 계산
+        start_dt = datetime.datetime.combine(target_date, datetime.time.min).isoformat() + "+09:00"
+        end_dt = datetime.datetime.combine(target_date, datetime.time.max).isoformat() + "+09:00"
 
         events_result = service.events().list(
             calendarId=TARGET_CALENDAR_ID,
@@ -141,9 +150,13 @@ def get_calendar_events_for_date(target_date: datetime.date):
                 formatted.append(f"{t_str} {summary}")
             else:
                 formatted.append(f"종일: {summary}")
+        
+        st.session_state["cal_debug_err"] = f"정상 연결됨 (조회 일정: {len(formatted)}건)"
         return formatted
     except Exception as e:
-        print(f"[캘린더 조회 실패]: {e}")
+        err_msg = str(e)
+        st.session_state["cal_debug_err"] = f"API 오류: {err_msg}"
+        print(f"[캘린더 API 호출 오류 상세]: {err_msg}")
         return []
 
 def add_event_to_google_calendar(summary: str, iso_start_time: str, duration_hours: int = 1):
@@ -168,7 +181,8 @@ def add_event_to_google_calendar(summary: str, iso_start_time: str, duration_hou
         }
         res = service.events().insert(calendarId=TARGET_CALENDAR_ID, body=event).execute()
         return True
-    except Exception:
+    except Exception as e:
+        st.session_state["cal_debug_err"] = f"일정 추가 실패: {str(e)}"
         return False
 
 # ==========================================
@@ -396,7 +410,7 @@ def process_user_speech(user_text: str):
         st.session_state.daily_logs.append(f"[{datetime.datetime.now().strftime('%H:%M')}] {res.get('title', cleaned)}")
         st.session_state.silent_alert = "📝 일상 메모 기록됨"
 
-# ☀️ 개편된 모닝 브리핑: 오늘 실시간 날씨 + 오늘 구글 캘린더 일정
+# ☀️ 모닝 브리핑: 실시간 날씨 + 오늘 구글 캘린더 일정
 def trigger_morning_briefing():
     today = datetime.datetime.now().date()
     today_events = get_calendar_events_for_date(today)
@@ -424,7 +438,7 @@ def trigger_morning_briefing():
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
 
-# 🌙 개편된 데일리 리캡: 내일 있을 구글 캘린더 일정 미리 안내
+# 🌙 데일리 리캡: 내일 있을 구글 캘린더 일정 안내
 def trigger_evening_recap():
     tomorrow = datetime.datetime.now().date() + datetime.timedelta(days=1)
     tomorrow_events = get_calendar_events_for_date(tomorrow)
@@ -762,6 +776,11 @@ with st.expander("⚙️ Controls & Sync Panel", expanded=False):
 
     st.markdown("---")
     st.markdown("**📅 구글 캘린더 실시간 일정 현황**")
+    
+    # 🔍 캘린더 실시간 상태 디버깅 캡션
+    if "cal_debug_err" in st.session_state:
+        st.caption(f"연결 상태: `{st.session_state['cal_debug_err']}`")
+        
     today_live_events = get_calendar_events_for_date(datetime.datetime.now().date())
     if today_live_events:
         for ev in today_live_events:
