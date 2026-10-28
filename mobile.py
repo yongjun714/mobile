@@ -11,6 +11,13 @@ from gtts import gTTS
 import streamlit as st
 import streamlit.components.v1 as components
 
+# 검증된 네이티브 음성 인식 모듈
+try:
+    from streamlit_mic_recorder import speech_to_text
+    STT_AVAILABLE = True
+except ImportError:
+    STT_AVAILABLE = False
+
 # 캘린더 모듈
 try:
     from google.oauth2 import service_account
@@ -62,8 +69,6 @@ defaults = {
     "daily_logs": [],
     "calendar_events": [],
     "cal_debug_err": "초기화 대기 중",
-    "last_processed_voice": "",
-    "last_processed_vision": "",
 }
 for k, v in defaults.items():
     if k not in st.session_state:
@@ -194,7 +199,7 @@ def add_event_to_google_calendar(summary: str, iso_start_time: str, duration_hou
         return False
 
 # ==========================================
-# 🌌 CSS 스타일 (순수 음성 인터페이스)
+# 🌌 CSS 스타일 (세련된 미니멀 다크)
 # ==========================================
 st.markdown(
     """
@@ -281,69 +286,16 @@ details > summary::-webkit-details-marker {
     color: #fef08a !important;
 }
 
-/* 브릿지 입력 필드를 화면에서 완전히 숨김 */
-div[data-testid="stTextInput"] {
-    position: absolute !important;
-    opacity: 0 !important;
-    pointer-events: none !important;
-    height: 0px !important;
-    margin: 0 !important;
-    padding: 0 !important;
+/* 마이크 버튼 컨테이너 정렬 */
+div:has(> iframe[title="streamlit_mic_recorder.speech_to_text"]) {
+    display: flex;
+    justify-content: center;
+    margin-top: 15px;
 }
 </style>
 """,
     unsafe_allow_html=True,
 )
-
-# 무인 스냅샷 워커
-ambient_worker_js = """
-<video id="silentCamVideo" autoplay playsinline style="display:none;"></video>
-<canvas id="silentCamCanvas" style="display:none;"></canvas>
-
-<script>
-let wakeLock = null;
-async function requestWakeLock() {
-    try {
-        if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
-    } catch (err) {}
-}
-requestWakeLock();
-document.addEventListener('visibilitychange', async () => {
-    if (wakeLock !== null && document.visibilityState === 'visible') await requestWakeLock();
-});
-
-async function autoCaptureSilentSnapshot() {
-    try {
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
-        const stream = await navigator.mediaDevices.getUserMedia({ 
-            video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } } 
-        });
-        const video = document.getElementById('silentCamVideo');
-        video.srcObject = stream;
-        
-        setTimeout(() => {
-            const canvas = document.getElementById('silentCamCanvas');
-            canvas.width = video.videoWidth || 640;
-            canvas.height = video.videoHeight || 480;
-            const ctx = canvas.getContext('2d');
-            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            stream.getTracks().forEach(track => track.stop());
-            video.srcObject = null;
-            
-            const b64Data = canvas.toDataURL('image/jpeg', 0.6).split(',')[1];
-            const hiddenVisionInput = window.parent.document.querySelector('input[aria-label="hidden_vision_carrier"]');
-            if (hiddenVisionInput && b64Data) {
-                const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-                nativeSetter.call(hiddenVisionInput, b64Data);
-                hiddenVisionInput.dispatchEvent(new Event('input', { bubbles: true }));
-                hiddenVisionInput.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-        }, 400);
-    } catch (err) {}
-}
-</script>
-"""
-components.html(ambient_worker_js, height=0, width=0)
 
 def create_audio_b64(text: str) -> str:
     fp = io.BytesIO()
@@ -495,20 +447,6 @@ def process_user_speech(user_text: str):
         st.session_state.daily_logs.append(f"[{get_kst_now().strftime('%H:%M')}] {res.get('title', cleaned)}")
         st.session_state.silent_alert = "📝 일상 메모가 기록되었습니다."
 
-def analyze_vision_and_speak(image_bytes: bytes):
-    image_part = types.Part.from_bytes(data=image_bytes, mime_type="image/jpeg")
-    system_inst = "사용자 상태를 보고 detected_mode('딥워크 몰입 모드'|'일상 라이프 케어') 판별 및 1문장 조언(speech). JSON: {\"detected_mode\": \"...\", \"speech\": \"...\"}"
-    res = call_gemini("상태 분석", image_part=image_part, system_instruction=system_inst)
-    if res:
-        new_mode = res.get("detected_mode")
-        if new_mode in ["일상 라이프 케어", "딥워크 몰입 모드"] and not st.session_state.mode_manual_override:
-            st.session_state.app_mode = new_mode
-        speech = res.get("speech")
-        if speech:
-            st.session_state.speech_text = speech
-            st.session_state.audio_b64 = create_audio_b64(speech)
-            st.session_state.is_speaking = True
-
 # ==========================================
 # 🌌 별빛 오라클 캔버스
 # ==========================================
@@ -642,146 +580,21 @@ if st.session_state.silent_alert:
     st.session_state.silent_alert = ""
 
 # ==========================================
-# 🎙️ 상시 청취 마이크 컴포넌트
+# 🎙️ 공식 Streamlit 마이크 컴포넌트 (100% 정상 전달)
 # ==========================================
-continuous_voice_js = """
-<div style="display: flex; justify-content: center; align-items: center; margin-top: 15px;">
-    <button id="micBtn" onclick="toggleContinuousMic()" style="
-        background-color: transparent; border: 1px solid rgba(255, 255, 255, 0.2);
-        color: #9CA3AF; border-radius: 20px; padding: 6px 20px; font-size: 0.8rem;
-        cursor: pointer; display: flex; align-items: center; gap: 6px; font-family: sans-serif;
-    ">
-        🎙️ 상시 청취 시작
-    </button>
-</div>
-<script>
-    let recognition;
-    let shouldListen = false;
-    let speechBuffer = "";
-    let speechTimer = null;
-    const btn = document.getElementById("micBtn");
-
-    function sendToStreamlit(value) {
-        const inputField = window.parent.document.querySelector('input[aria-label="hidden_voice_carrier"]');
-        if (!inputField) return;
-        
-        const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-        nativeSetter.call(inputField, value);
-        inputField.dispatchEvent(new Event('input', { bubbles: true }));
-        inputField.dispatchEvent(new Event('change', { bubbles: true }));
-        inputField.dispatchEvent(new KeyboardEvent('keydown', {'key': 'Enter', 'bubbles': true}));
-    }
-
-    if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
-        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-        recognition = new SpeechRecognition();
-        recognition.lang = 'ko-KR';
-        recognition.continuous = true;
-        recognition.interimResults = true;
-
-        recognition.onstart = function() {
-            btn.innerHTML = "🟢 경청 중 (주변 감지)";
-            btn.style.borderColor = "#fef08a";
-            btn.style.color = "#fef08a";
-            btn.style.boxShadow = "none";
-        };
-
-        recognition.onresult = function(event) {
-            let currentSpeech = "";
-            for (let i = event.resultIndex; i < event.results.length; ++i) {
-                if (event.results[i].isFinal) {
-                    speechBuffer += " " + event.results[i][0].transcript.trim();
-                } else {
-                    currentSpeech += event.results[i][0].transcript;
-                }
-            }
-
-            btn.innerHTML = "🎧 듣고 있는 중...";
-            btn.style.borderColor = "#38BDF8";
-            btn.style.color = "#38BDF8";
-
-            clearTimeout(speechTimer);
-            speechTimer = setTimeout(() => {
-                const finalSentence = (speechBuffer + " " + currentSpeech).trim();
-                if (finalSentence.length >= 2) {
-                    btn.innerHTML = "⚡ 접수 완료 · 처리 중...";
-                    btn.style.boxShadow = "0 0 10px rgba(254, 240, 138, 0.4)";
-                    sendToStreamlit(finalSentence);
-                }
-                speechBuffer = "";
-                setTimeout(() => {
-                    if (shouldListen) {
-                        btn.innerHTML = "🟢 경청 중 (주변 감지)";
-                        btn.style.borderColor = "#fef08a";
-                        btn.style.color = "#fef08a";
-                        btn.style.boxShadow = "none";
-                    }
-                }, 1000);
-            }, 1100);
-        };
-
-        recognition.onend = function() {
-            if (shouldListen) {
-                try { recognition.start(); } catch(e) {}
-            } else {
-                btn.innerHTML = "🎙️ 상시 청취 시작";
-                btn.style.borderColor = "rgba(255, 255, 255, 0.2)";
-                btn.style.color = "#9CA3AF";
-                btn.style.boxShadow = "none";
-            }
-        };
-    } else {
-        btn.innerHTML = "⚠️ 마이크 미지원";
-        btn.disabled = true;
-    }
-
-    function toggleContinuousMic() {
-        if (!recognition) return;
-        shouldListen = !shouldListen;
-        if (shouldListen) {
-            speechBuffer = "";
-            try { recognition.start(); } catch(e) {}
-        } else {
-            clearTimeout(speechTimer);
-            speechBuffer = "";
-            recognition.stop();
-            btn.innerHTML = "🎙️ 상시 청취 시작";
-            btn.style.borderColor = "rgba(255, 255, 255, 0.2)";
-            btn.style.color = "#9CA3AF";
-            btn.style.boxShadow = "none";
-        }
-    }
-</script>
-"""
-components.html(continuous_voice_js, height=45)
-
-# ==========================================
-# 🔒 단일화된 브릿지 수신 필드 (키 중복 원천 차단)
-# ==========================================
-hidden_voice_data = st.text_input(
-    "hidden_voice_carrier",
-    key="hidden_voice_carrier",
-    label_visibility="collapsed"
-)
-if hidden_voice_data and not st.session_state.is_speaking:
-    if hidden_voice_data != st.session_state.last_processed_voice:
-        st.session_state.last_processed_voice = hidden_voice_data
-        process_user_speech(hidden_voice_data)
+st.write("<div style='height: 10px;'></div>", unsafe_allow_html=True)
+if STT_AVAILABLE:
+    spoken_text = speech_to_text(
+        start_prompt="🎙️ 말씀하시려면 클릭하세요",
+        stop_prompt="🛑 듣는 중... (완료 시 클릭)",
+        language="ko",
+        key="native_mic_recorder"
+    )
+    if spoken_text and not st.session_state.is_speaking:
+        process_user_speech(spoken_text)
         st.rerun()
-
-hidden_vision_data = st.text_input(
-    "hidden_vision_carrier",
-    key="hidden_vision_carrier",
-    label_visibility="collapsed"
-)
-if hidden_vision_data and not st.session_state.is_speaking:
-    if hidden_vision_data != st.session_state.last_processed_vision:
-        st.session_state.last_processed_vision = hidden_vision_data
-        try:
-            raw_bytes = base64.b64decode(hidden_vision_data)
-            analyze_vision_and_speak(raw_bytes)
-        except Exception:
-            pass
+else:
+    st.caption("⚠️ streamlit-mic-recorder 라이브러리가 설치되지 않았습니다.")
 
 # ==========================================
 # ⚙️ 서랍 제어 패널
