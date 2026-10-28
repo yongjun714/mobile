@@ -603,7 +603,7 @@ if st.session_state.is_speaking and st.session_state.audio_b64:
     audio_tag = f'<audio autoplay style="display:none;"><source src="data:audio/mp3;base64,{st.session_state.audio_b64}" type="audio/mp3"></audio>'
     st.markdown(audio_tag, unsafe_allow_html=True)
     
-    # ⚡ 지정된 말하기 딜레이 적용
+    # 지정된 음성 출력 딜레이 공식
     text_len = len(st.session_state.speech_text)
     safe_duration = max(2.2, (text_len * 0.21) + 1.2)
     time.sleep(safe_duration)
@@ -777,11 +777,13 @@ with st.expander("⚙️ Controls & Sync Panel", expanded=False):
     st.markdown("---")
     st.markdown("**📅 구글 캘린더 실시간 일정 현황**")
     
-    # 🔍 캘린더 실시간 상태 디버깅 캡션
+    # 캘린더 조회를 먼저 실행하여 세션 상태를 갱신
+    today_live_events = get_calendar_events_for_date(datetime.datetime.now().date())
+    
+    # 갱신된 실시간 진단 상태 표시
     if "cal_debug_err" in st.session_state:
         st.caption(f"연결 상태: `{st.session_state['cal_debug_err']}`")
         
-    today_live_events = get_calendar_events_for_date(datetime.datetime.now().date())
     if today_live_events:
         for ev in today_live_events:
             st.write(f"- `{ev}`")
