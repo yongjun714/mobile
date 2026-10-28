@@ -174,55 +174,89 @@ html, body, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
     align-items: center;
 }
 .core-orb {
-    width: 155px;
-    height: 155px;
+    width: 160px;
+    height: 160px;
     border-radius: 50%;
-    background: radial-gradient(circle, #38BDF8 15%, #1D4ED8 65%, transparent 100%);
-    box-shadow: 0 0 50px rgba(56, 189, 248, 0.4);
-    animation: breath 4.2s ease-in-out infinite alternate;
+    /* 성운 배경과 은은한 별빛 입자들 (다중 방사형 그래디언트) */
+    background: 
+        radial-gradient(1px 1px at 25px 35px, rgba(255, 255, 255, 0.95), transparent),
+        radial-gradient(1.5px 1.5px at 70px 45px, rgba(200, 230, 255, 0.9), transparent),
+        radial-gradient(1px 1px at 115px 30px, rgba(255, 255, 255, 0.8), transparent),
+        radial-gradient(2px 2px at 45px 95px, rgba(220, 240, 255, 0.95), transparent),
+        radial-gradient(1.2px 1.2px at 90px 105px, rgba(255, 255, 255, 0.85), transparent),
+        radial-gradient(1.5px 1.5px at 130px 80px, rgba(200, 230, 255, 0.75), transparent),
+        radial-gradient(1px 1px at 30px 125px, rgba(255, 255, 255, 0.7), transparent),
+        radial-gradient(2px 2px at 105px 130px, rgba(230, 245, 255, 0.9), transparent),
+        radial-gradient(1.2px 1.2px at 60px 65px, rgba(255, 255, 255, 0.85), transparent),
+        radial-gradient(circle, rgba(56, 189, 248, 0.45) 0%, rgba(30, 58, 138, 0.3) 50%, rgba(3, 7, 18, 0.85) 85%, transparent 100%);
+    box-shadow: 
+        0 0 45px rgba(56, 189, 248, 0.25),
+        inset 0 0 30px rgba(56, 189, 248, 0.3),
+        inset 0 0 15px rgba(255, 255, 255, 0.2);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(4px);
+    animation: starlightBreath 5s ease-in-out infinite alternate;
     position: relative;
     z-index: 5;
-    will-change: transform, opacity;
+    will-change: transform, opacity, box-shadow;
     transition: all 0.8s ease;
 }
-.core-life {
-    background: radial-gradient(circle, #34D399 15%, #059669 65%, transparent 100%) !important;
-    box-shadow: 0 0 50px rgba(52, 211, 153, 0.4) !important;
-}
-.core-active {
-    background: radial-gradient(circle, #C084FC 20%, #9333EA 70%, transparent 100%) !important;
-    box-shadow: 0 0 75px rgba(168, 85, 247, 0.9) !important;
-    animation: speaking-pulse 1.1s ease-in-out infinite alternate !important;
-}
-.sound-ripple {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    width: 155px;
-    height: 155px;
-    border-radius: 50%;
-    border: 2px solid rgba(192, 132, 252, 0.7);
-    z-index: 2;
-    pointer-events: none;
-    will-change: width, height, opacity;
-    animation: ripple-out 2.2s cubic-bezier(0, 0.2, 0.8, 1) infinite;
-}
-.ripple-2 { animation-delay: 0.7s; }
-.ripple-3 { animation-delay: 1.4s; }
 
-@keyframes breath {
-    0% { transform: scale(0.93); opacity: 0.75; box-shadow: 0 0 30px rgba(56, 189, 248, 0.3); }
-    100% { transform: scale(1.07); opacity: 0.95; box-shadow: 0 0 60px rgba(56, 189, 248, 0.55); }
+/* 일상 라이프 케어 모드 (은은한 에메랄드 은하수) */
+.core-life {
+    background: 
+        radial-gradient(1px 1px at 30px 30px, rgba(255, 255, 255, 0.95), transparent),
+        radial-gradient(1.5px 1.5px at 75px 40px, rgba(209, 250, 229, 0.9), transparent),
+        radial-gradient(1.2px 1.2px at 110px 45px, rgba(255, 255, 255, 0.8), transparent),
+        radial-gradient(2px 2px at 50px 100px, rgba(255, 255, 255, 0.95), transparent),
+        radial-gradient(1.5px 1.5px at 120px 90px, rgba(167, 243, 208, 0.8), transparent),
+        radial-gradient(1px 1px at 35px 120px, rgba(255, 255, 255, 0.75), transparent),
+        radial-gradient(2px 2px at 95px 125px, rgba(209, 250, 229, 0.9), transparent),
+        radial-gradient(circle, rgba(52, 211, 153, 0.45) 0%, rgba(6, 78, 59, 0.3) 50%, rgba(3, 7, 18, 0.85) 85%, transparent 100%) !important;
+    box-shadow: 
+        0 0 45px rgba(52, 211, 153, 0.25),
+        inset 0 0 30px rgba(52, 211, 153, 0.3),
+        inset 0 0 15px rgba(255, 255, 255, 0.2) !important;
+    border-color: rgba(52, 211, 153, 0.2) !important;
 }
-@keyframes speaking-pulse {
-    0% { transform: scale(0.96); opacity: 0.85; }
-    100% { transform: scale(1.12); opacity: 1; }
+
+/* 음성 출력 중일 때 (은은하게 빛이 번져나가는 오로라 성단) */
+.core-active {
+    background: 
+        radial-gradient(1px 1px at 25px 35px, rgba(255, 255, 255, 1), transparent),
+        radial-gradient(2px 2px at 70px 45px, rgba(243, 232, 255, 0.95), transparent),
+        radial-gradient(1.5px 1.5px at 115px 30px, rgba(255, 255, 255, 0.9), transparent),
+        radial-gradient(2px 2px at 45px 95px, rgba(255, 255, 255, 1), transparent),
+        radial-gradient(1.5px 1.5px at 130px 80px, rgba(233, 213, 255, 0.85), transparent),
+        radial-gradient(2px 2px at 105px 130px, rgba(255, 255, 255, 0.95), transparent),
+        radial-gradient(circle, rgba(192, 132, 252, 0.55) 0%, rgba(88, 28, 135, 0.35) 50%, rgba(3, 7, 18, 0.85) 85%, transparent 100%) !important;
+    box-shadow: 
+        0 0 55px rgba(168, 85, 247, 0.4),
+        inset 0 0 35px rgba(192, 132, 252, 0.4),
+        inset 0 0 20px rgba(255, 255, 255, 0.3) !important;
+    border-color: rgba(192, 132, 252, 0.35) !important;
+    animation: starlightSpeaking 2.2s ease-in-out infinite alternate !important;
 }
-@keyframes ripple-out {
-    0% { width: 155px; height: 155px; opacity: 0.85; border-color: rgba(192, 132, 252, 0.85); }
-    100% { width: 310px; height: 310px; opacity: 0; border-color: rgba(147, 51, 234, 0); }
+
+/* 별무리들이 은은하게 숨쉬듯 깜빡이는 애니메이션 */
+@keyframes starlightBreath {
+    0% {
+        transform: scale(0.96);
+        opacity: 0.85;
+        box-shadow: 0 0 35px rgba(56, 189, 248, 0.2), inset 0 0 25px rgba(56, 189, 248, 0.2);
+    }
+    100% {
+        transform: scale(1.03);
+        opacity: 0.98;
+        box-shadow: 0 0 60px rgba(56, 189, 248, 0.38), inset 0 0 35px rgba(56, 189, 248, 0.35);
+    }
 }
+
+@keyframes starlightSpeaking {
+    0% { transform: scale(0.97); opacity: 0.88; }
+    100% { transform: scale(1.06); opacity: 1; filter: brightness(1.1); }
+}
+
 .ambient-status {
     margin-top: 24px;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
