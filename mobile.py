@@ -62,11 +62,12 @@ defaults = {
     "cal_debug_err": "연결 준비 완료",
     "last_processed_payload": "",
     "speaking_finished_time": 0.0,
-    "vibrate_trigger": False,
+    "vibrate_pattern": "",
     "voice_debug_log": "음성 대기 중",
     "timer_target_epoch": 0,
     "alarm_badge_str": "",
     "stop_alarm_trigger": False,
+    "reminded_event_ids": set(),
 }
 for k, v in defaults.items():
     if k not in st.session_state:
@@ -90,9 +91,9 @@ def get_live_weather(lat=37.5665, lon=126.9780):
         rain_prob = daily.get("precipitation_probability_max", [0])[0]
         desc = f"현재 {current_temp}°C (최저 {t_min}°C / 최고 {t_max}°C)"
         desc += f", 비 예보({rain_prob}%)" if rain_prob >= 40 else f", 맑음({rain_prob}%)"
-        return desc
+        return desc, rain_prob
     except Exception:
-        return "현재 약 20°C, 온화하고 맑은 날씨"
+        return "현재 약 20°C, 온화하고 맑은 날씨", 0
 
 SERVICE_ACCOUNT_FILE = 'service_account.json'
 SCOPES = ['https://www.googleapis.com/auth/calendar']
@@ -158,11 +159,12 @@ def get_calendar_events_for_date(target_date: datetime.date):
         for item in items:
             summary = item.get('summary', '제목 없는 일정')
             start = item.get('start', {}).get('dateTime', item.get('start', {}).get('date', ''))
+            item_id = item.get('id', '')
             if "T" in start:
                 t_str = start.split("T")[1][:5]
-                formatted.append(f"{t_str} {summary}")
+                formatted.append({"id": item_id, "text": f"{t_str} {summary}", "start_dt_str": start, "title": summary})
             else:
-                formatted.append(f"종일: {summary}")
+                formatted.append({"id": item_id, "text": f"종일: {summary}", "start_dt_str": "", "title": summary})
         return formatted
     except Exception:
         return []
@@ -200,8 +202,30 @@ def delete_event_from_google_calendar(event_id: str):
     except Exception:
         return False
 
+# 🕒 10분 전 일정 사전 햅틱 리마인더 체커
+def check_upcoming_event_reminder(events_list):
+    now = get_kst_now()
+    for ev in events_list:
+        if not isinstance(ev, dict) or not ev.get("start_dt_str"):
+            continue
+        ev_id = ev.get("id")
+        if ev_id in st.session_state.reminded_event_ids:
+            continue
+        try:
+            start_iso = ev.get("start_dt_str")
+            ev_start = datetime.datetime.fromisoformat(start_iso)
+            diff_sec = (ev_start - now).total_seconds()
+            if 0 <= diff_sec <= 600:
+                st.session_state.reminded_event_ids.add(ev_id)
+                st.session_state.vibrate_pattern = "[250, 120, 250]"
+                now_tag = now.strftime("%H:%M")
+                st.session_state.daily_logs.append(f"[{now_tag}] 🔔 일정 10분 전 알림: {ev.get('title')}")
+                break
+        except Exception:
+            pass
+
 # ==========================================
-# 🤖 Gemini API 호출
+# 🤖 Gemini API 호출 (3.x 세대 폴백)
 # ==========================================
 def call_gemini(prompt: str) -> dict:
     if not client:
@@ -240,16 +264,25 @@ def create_audio_b64(text: str) -> str:
 def trigger_morning_briefing():
     today = get_kst_now().date()
     today_events = get_calendar_events_for_date(today)
-    fallback_cal = f"오늘 예정된 일정으로는 {', '.join(today_events)}가 있습니다." if today_events else "오늘 예정된 특별한 일정은 없습니다."
-    weather = get_live_weather()
+    event_titles = [ev["text"] if isinstance(ev, dict) else ev for ev in today_events]
+    fallback_cal = f"오늘 예정된 일정으로는 {', '.join(event_titles)}가 있습니다." if event_titles else "오늘 예정된 특별한 일정은 없습니다."
+    weather_desc, rain_prob = get_live_weather()
+    
+    umbrella_instruction = ""
+    if rain_prob >= 40:
+        umbrella_instruction = "강수 확률이 높으므로, 브리핑 말미에 '외출 시 우산 꼭 챙기세요'라는 다정한 우산 권유를 반드시 포함하세요."
+
     prompt = f"""
-    현재 날씨: {weather}
+    현재 날씨: {weather_desc}
     오늘 일정: {fallback_cal}
-    정중하고 활기찬 한국어 2문장으로 모닝 브리핑을 작성하세요.
+    지침:
+    1. 정중하고 활기찬 한국어 2~3문장으로 모닝 브리핑을 작성하세요.
+    2. {umbrella_instruction}
     JSON: {{"speech": "..."}}
     """
     res = call_gemini(prompt)
-    speech = res.get("speech") if (res and res.get("speech")) else f"좋은 아침입니다. {weather}. {fallback_cal} 오늘도 힘찬 하루 보내세요."
+    fallback_umbrella = " 비 예보가 있으니 우산 꼭 챙기세요!" if rain_prob >= 40 else ""
+    speech = res.get("speech") if (res and res.get("speech")) else f"좋은 아침입니다. {weather_desc}. {fallback_cal}{fallback_umbrella} 오늘도 힘찬 하루 보내세요."
     st.session_state.speech_text = speech
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
@@ -257,7 +290,8 @@ def trigger_morning_briefing():
 def trigger_evening_recap():
     tomorrow = get_kst_now().date() + datetime.timedelta(days=1)
     tomorrow_events = get_calendar_events_for_date(tomorrow)
-    fallback_cal = f"내일 예정된 주요 일정은 {', '.join(tomorrow_events)}입니다." if tomorrow_events else "내일 예정된 특별한 일정은 없습니다."
+    event_titles = [ev["text"] if isinstance(ev, dict) else ev for ev in tomorrow_events]
+    fallback_cal = f"내일 예정된 주요 일정은 {', '.join(event_titles)}입니다." if tomorrow_events else "내일 예정된 특별한 일정은 없습니다."
     
     prompt = f"""
     내일 일정: {fallback_cal}
@@ -303,7 +337,7 @@ def process_user_speech(user_text: str):
 
     # 4. 일정 취소/삭제 명령
     delete_keywords = ["취소", "삭제", "없애", "지워", "빼줘"]
-    if any(k in cleaned for k in delete_keywords) and not any(t in cleaned for t in ["타이머", "알람"]):
+    if any(k in cleaned for k in delete_keywords) and not any(t in cleaned for t in ["타이머", "알람", "메모"]):
         raw_events = get_calendar_events_raw(days_ahead=7)
         if raw_events:
             events_candidates = [
@@ -323,12 +357,12 @@ def process_user_speech(user_text: str):
                 if delete_event_from_google_calendar(del_id):
                     now_tag = get_kst_now().strftime("%H:%M")
                     st.session_state.daily_logs.append(f"[{now_tag}] 🗑️ 캘린더 일정 취소: {del_title}")
-                    st.session_state.vibrate_trigger = True
+                    st.session_state.vibrate_pattern = "[200, 100, 200]"
                     st.session_state["voice_debug_log"] += f" -> '{del_title}' 삭제 완료"
                     st.rerun()
                     return
 
-    # 5. 타이머 / 알람 / 캘린더 판별
+    # 5. 자연스러운 빠른 메모(~하기, ~해야지) / 타이머 / 알람 / 캘린더 정밀 분류
     now_dt = get_kst_now()
     now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -337,15 +371,22 @@ def process_user_speech(user_text: str):
     음성 입력: "{cleaned}"
 
     지침:
-    1. '타이머' 또는 'X분/초 뒤에 알려줘' 요청이면 type="timer"로 설정하고 seconds에 총 대기 초(integer)를 계산하세요.
-    2. '알람' 또는 'X시에 깨워줘' 요청이면 type="alarm"으로 설정하고 목표 시각(시, 분)까지 남은 초(integer)를 seconds에 넣으세요. time_str에는 '07:00' 형태로 표기하세요.
-    3. 회의, 미팅, 약속, 캘린더 일정 추가 요청이면 type="calendar"로 설정하세요.
-    4. 잡담은 type="ignore"
+    1. [메모/생각 판별]: 
+       - 문장이 '~하기', '~할 것', '~사기', '~보내기', '~보기', '~확인하기', '~하기로 함' 등 명사형 종결로 끝나거나,
+       - '~해야지', '~해야겠다', '~사야 돼', '~챙겨야지', '~잊지 말기', '~할 예정' 같은 개인적인 할 일/다짐/혼잣말 표현이거나,
+       - '메모', '생각', '아이디어', '기록' 단어가 포함된 경우
+       => type="memo"로 분류하고 content에 핵심 내용을 간결하게 다듬어 넣으세요. (절대 calendar로 분류하지 마세요)
+
+    2. [타이머]: '타이머' 또는 'X분/초 뒤에 알려줘' 요청이면 type="timer", seconds에 대기 초 계산.
+    3. [알람]: '알람' 또는 'X시에 깨워줘' 요청이면 type="alarm", seconds에 남은 초 계산. time_str="07:00".
+    4. [캘린더]: 구체적인 시간/날짜가 명시된 미팅, 회의, 약속, 병원 예약, 공식 일정 추가 요청인 경우만 type="calendar".
+    5. 단순 잡담이나 무의미한 감탄사는 type="ignore".
 
     JSON 형식:
     {{
-        "type": "timer"|"alarm"|"calendar"|"ignore",
-        "title": "라벨",
+        "type": "memo"|"timer"|"alarm"|"calendar"|"ignore",
+        "title": "라벨/제목",
+        "content": "메모 내용",
         "seconds": 0,
         "time_str": "시간 표기 (예: 03:00 또는 07:30)",
         "year": {now_dt.year},
@@ -362,19 +403,29 @@ def process_user_speech(user_text: str):
 
     req_type = res.get("type")
 
-    # 타이머 설정 시 (중심 텍스트 카운트다운 트리거)
+    # 💡 1. 휘발성 빠른 메모 / 생각 캡처 (무음 단타 진동)
+    if req_type == "memo":
+        memo_content = res.get("content") or res.get("title") or cleaned
+        now_tag = now_dt.strftime("%H:%M")
+        st.session_state.daily_logs.append(f"[{now_tag}] 💡 생각: {memo_content}")
+        st.session_state.vibrate_pattern = "[80]"
+        st.session_state["voice_debug_log"] += f" -> 생각 저장 완료: '{memo_content}'"
+        st.rerun()
+        return
+
+    # ⏳ 2. 타이머 설정
     if req_type == "timer" and res.get("seconds", 0) > 0:
         sec = int(res.get("seconds"))
         st.session_state.timer_target_epoch = time.time() + sec
         time_display = res.get("time_str", f"{sec}초")
         now_tag = now_dt.strftime("%H:%M")
         st.session_state.daily_logs.append(f"[{now_tag}] ⏳ 타이머 설정: {time_display} 카운트다운")
-        st.session_state.vibrate_trigger = True
+        st.session_state.vibrate_pattern = "[200, 100, 200]"
         st.session_state["voice_debug_log"] += f" -> 타이머 작동 ({sec}초)"
         st.rerun()
         return
 
-    # 알람 설정 시 (상단 뱃지 트리거)
+    # ⏰ 3. 알람 설정
     if req_type == "alarm" and res.get("seconds", 0) > 0:
         sec = int(res.get("seconds"))
         time_badge = res.get("time_str", "알람")
@@ -382,12 +433,12 @@ def process_user_speech(user_text: str):
         st.session_state.alarm_badge_str = time_badge
         now_tag = now_dt.strftime("%H:%M")
         st.session_state.daily_logs.append(f"[{now_tag}] ⏰ 알람 설정: {time_badge}")
-        st.session_state.vibrate_trigger = True
+        st.session_state.vibrate_pattern = "[200, 100, 200]"
         st.session_state["voice_debug_log"] += f" -> 알람 작동 ({time_badge})"
         st.rerun()
         return
 
-    # 캘린더 등록
+    # 📅 4. 캘린더 등록
     if req_type == "calendar" and res.get("title"):
         title = res.get("title", "회의")
         time_display = res.get("time_str", "지정 시간")
@@ -407,7 +458,7 @@ def process_user_speech(user_text: str):
         if success:
             st.session_state.calendar_events.append({"time": time_display, "title": title})
             st.session_state.daily_logs.append(f"[{time_tag}] 📅 캘린더 등록: {title} ({time_display})")
-            st.session_state.vibrate_trigger = True
+            st.session_state.vibrate_pattern = "[200, 100, 200]"
             st.session_state["voice_debug_log"] += " -> 캘린더 등록 성공"
         else:
             st.session_state.daily_logs.append(f"[{time_tag}] ⚠️ 등록 실패({detail}): {title}")
@@ -493,9 +544,9 @@ is_processing_js = "true" if st.session_state.is_processing else "false"
 timer_target = st.session_state.timer_target_epoch
 alarm_badge = st.session_state.alarm_badge_str
 
-# 🌌 타이머 카운트다운 & 알람 뱃지 통합 원형 스파클 캔버스
+# 🌌 캔버스 직접 터치(1회: 알람정지 / 더블탭: 브리핑) 통합 캔버스
 star_wave_canvas_html = f"""
-<div style="display: flex; justify-content: center; align-items: center; width: 100%; height: 240px; position: relative;">
+<div style="display: flex; justify-content: center; align-items: center; width: 100%; height: 240px; position: relative; cursor: pointer;">
     <canvas id="starWaveCanvas" width="240" height="240" style="background: transparent;"></canvas>
 </div>
 
@@ -506,6 +557,39 @@ star_wave_canvas_html = f"""
     let isProcessing = {is_processing_js};
     let timerTargetEpoch = {timer_target};
     let alarmBadgeStr = "{alarm_badge}";
+
+    let tapTimeout = null;
+    let lastTapTime = 0;
+
+    function sendTapAction(actionText) {{
+        const payload = Date.now() + "|||" + actionText;
+        const inputField = window.parent.document.querySelector('input[aria-label="hidden_voice_carrier"]');
+        if (!inputField) return;
+
+        const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+        nativeSetter.call(inputField, payload);
+        inputField.dispatchEvent(new Event('input', {{ bubbles: true }}));
+        inputField.dispatchEvent(new Event('change', {{ bubbles: true }}));
+        inputField.dispatchEvent(new KeyboardEvent('keydown', {{'key': 'Enter', 'bubbles': true}}));
+    }}
+
+    canvas.addEventListener('click', function(e) {{
+        const currentTime = new Date().getTime();
+        const tapLength = currentTime - lastTapTime;
+        clearTimeout(tapTimeout);
+
+        if ('vibrate' in navigator) navigator.vibrate(30);
+
+        if (tapLength < 350 && tapLength > 0) {{
+            sendTapAction("모닝 브리핑");
+            e.preventDefault();
+        }} else {{
+            tapTimeout = setTimeout(() => {{
+                sendTapAction("알람 꺼");
+            }}, 350);
+        }}
+        lastTapTime = currentTime;
+    }});
 
     const numPoints = 85; 
     let currentBaseRadius = 78;
@@ -536,7 +620,6 @@ star_wave_canvas_html = f"""
         ctx.save();
         ctx.translate(cx, cy);
         
-        // 중심 코어 글로우
         let coreGlow = "rgba(254, 240, 138, 0.25)";
         let glowRadius = 45;
         if (isProcessing) {{
@@ -555,7 +638,6 @@ star_wave_canvas_html = f"""
         ctx.arc(0, 0, glowRadius, 0, Math.PI * 2);
         ctx.fill();
 
-        // 십자 빔 (타이머가 돌 때는 숫자에 집중되도록 페이드)
         const nowSec = Date.now() / 1000;
         const hasTimer = timerTargetEpoch > nowSec;
         
@@ -574,7 +656,6 @@ star_wave_canvas_html = f"""
             ctx.arc(0, 0, isSpeaking ? 3.5 : (isProcessing ? 2.0 : 2.5), 0, Math.PI * 2);
             ctx.fill();
         }} else {{
-            // ⏳ 타이머 중심 카운트다운 텍스트 드로잉
             const remaining = Math.max(0, Math.ceil(timerTargetEpoch - nowSec));
             const m = Math.floor(remaining / 60);
             const s = remaining % 60;
@@ -590,7 +671,6 @@ star_wave_canvas_html = f"""
             ctx.shadowBlur = 0;
         }}
 
-        // ⏰ 상단 알람 뱃지 드로잉 (알람이 설정된 경우)
         if (alarmBadgeStr && alarmBadgeStr.length > 0) {{
             ctx.font = "500 11px -apple-system, BlinkMacSystemFont, sans-serif";
             ctx.fillStyle = "rgba(192, 132, 252, 0.9)";
@@ -601,7 +681,6 @@ star_wave_canvas_html = f"""
 
         ctx.restore();
 
-        // 흩날리는 별무리 파티클
         particles.forEach((p) => {{
             const waveAmp = isProcessing ? 4 : (isSpeaking ? 20 : 6);
             const wave = Math.sin(p.baseAngle * 4 + angleOffset * p.freq + p.phase) * waveAmp;
@@ -660,9 +739,10 @@ st.markdown(
     unsafe_allow_html=True
 )
 
-if st.session_state.vibrate_trigger:
-    components.html("<script>if ('vibrate' in navigator) navigator.vibrate([200, 100, 200]);</script>", height=0, width=0)
-    st.session_state.vibrate_trigger = False
+# 🔔 가변 햅틱 진동 피드백
+if st.session_state.vibrate_pattern:
+    components.html(f"<script>if ('vibrate' in navigator) navigator.vibrate({st.session_state.vibrate_pattern});</script>", height=0, width=0)
+    st.session_state.vibrate_pattern = ""
 
 # ==========================================
 # ⏰ 웹 오디오 알람/타이머 사운드 엔진
@@ -846,12 +926,15 @@ with st.expander("⚙️ Controls & Sync Panel", expanded=False):
     kst_today = get_kst_now().date()
     today_live_events = get_calendar_events_for_date(kst_today)
     
+    check_upcoming_event_reminder(today_live_events)
+    
     if "cal_debug_err" in st.session_state:
         st.caption(f"연결 상태: `{st.session_state['cal_debug_err']}`")
         
     if today_live_events:
         for ev in today_live_events:
-            st.write(f"- `{ev}`")
+            ev_text = ev["text"] if isinstance(ev, dict) else ev
+            st.write(f"- `{ev_text}`")
     else:
         st.caption(f"오늘({kst_today.strftime('%m/%d')}) 등록된 캘린더 일정이 없습니다.")
     
