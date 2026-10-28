@@ -176,7 +176,7 @@ def add_event_to_google_calendar(summary: str, iso_start_time: str, duration_hou
         end_dt = start_dt + datetime.timedelta(hours=duration_hours)
         event = {
             'summary': summary,
-            'description': '앰비언트 비서 일상 대화 자동 포착 일정',
+            'description': '앰비언트 비서 음성 대화 자동 포착 일정',
             'start': {'dateTime': start_dt.isoformat(), 'timeZone': 'Asia/Seoul'},
             'end': {'dateTime': end_dt.isoformat(), 'timeZone': 'Asia/Seoul'},
             'reminders': {
@@ -194,7 +194,7 @@ def add_event_to_google_calendar(summary: str, iso_start_time: str, duration_hou
         return False
 
 # ==========================================
-# 🌌 CSS 스타일 (반응형 다크)
+# 🌌 CSS 스타일 (채팅창 완전 숨김)
 # ==========================================
 st.markdown(
     """
@@ -281,32 +281,8 @@ details > summary::-webkit-details-marker {
     color: #fef08a !important;
 }
 
-[data-testid="stTextInputRootElement"],
-div[data-baseweb="input"],
-div[data-baseweb="base-input"] {
-    background-color: transparent !important;
-    border: none !important;
-    box-shadow: none !important;
-    outline: none !important;
-}
-
-.stTextInput input {
-    background-color: #050505 !important;
-    border: 1px solid #262626 !important;
-    color: #ffffff !important;
-    border-radius: 14px !important;
-    font-size: 0.85rem !important;
-    text-align: center !important;
-    outline: none !important;
-    box-shadow: none !important;
-}
-
-.stTextInput input:focus {
-    border: 1.5px solid #ef4444 !important;
-    box-shadow: 0 0 8px rgba(239, 68, 68, 0.4) !important;
-}
-
-[data-testid="stTextInput"]:has(input[aria-label="hidden_vision_carrier"]) {
+/* 텍스트 입력창들을 화면에서 완전히 보이지 않게 처리 (브릿지 역할만 수행) */
+div[data-testid="stTextInput"] {
     display: none !important;
 }
 </style>
@@ -392,34 +368,7 @@ def call_gemini(prompt: str, image_part=None, system_instruction=None) -> dict:
         print(f"[Gemini 호출 예외]: {e}")
         return None
 
-def process_user_speech(user_text: str):
-    cleaned = user_text.strip()
-    if len(cleaned) < 4:
-        return
-    now_str = get_kst_now().strftime("%Y-%m-%d %H:%M:%S")
-    prompt = f"""
-    현재 한국 일시: {now_str}
-    들려온 일상 대화: "{cleaned}"
-    규칙:
-    1. 만남, 약속, 시간 언급이 있으면 type="calendar", title 생성, ISO 8601 계산 (한국 시간대 기준)
-    2. 그 외에는 type="memo", title에 요약
-    출력 JSON: {{"type": "calendar"|"memo", "title": "...", "time": "...", "start_iso": "..."}}
-    """
-    res = call_gemini(prompt)
-    if not res:
-        return
-
-    if res.get("type") == "calendar" and res.get("time"):
-        st.session_state.calendar_events.append({"time": res.get("time"), "title": res.get("title")})
-        iso_str = res.get("start_iso")
-        if iso_str:
-            add_event_to_google_calendar(res.get("title"), iso_str)
-        st.session_state.silent_alert = f"🔔 스마트폰 알람 설정됨: {res.get('title')} ({res.get('time')})"
-    else:
-        st.session_state.daily_logs.append(f"[{get_kst_now().strftime('%H:%M')}] {res.get('title', cleaned)}")
-        st.session_state.silent_alert = "📝 일상 메모 기록됨"
-
-# ☀️ 모닝 브리핑: 실시간 날씨 + 오늘 구글 캘린더 일정 (일정 강제 전달 보강)
+# ☀️ 모닝 브리핑 함수
 def trigger_morning_briefing():
     today = get_kst_now().date()
     today_events = get_calendar_events_for_date(today)
@@ -457,7 +406,7 @@ def trigger_morning_briefing():
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
 
-# 🌙 데일리 리캡: 내일 있을 구글 캘린더 일정 안내
+# 🌙 데일리 리캡 함수
 def trigger_evening_recap():
     tomorrow = get_kst_now().date() + datetime.timedelta(days=1)
     tomorrow_events = get_calendar_events_for_date(tomorrow)
@@ -496,6 +445,49 @@ def trigger_evening_recap():
     st.session_state.speech_text = speech
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
+
+# 🎙️ 전체 음성 명령 라우터
+def process_user_speech(user_text: str):
+    cleaned = user_text.strip()
+    if len(cleaned) < 2:
+        return
+
+    # 1. 모닝 브리핑 음성 명령
+    if any(k in cleaned for k in ["모닝 브리핑", "오늘 일정", "아침 브리핑", "날씨 알려줘", "일정 브리핑", "오늘 뭐 있어"]):
+        trigger_morning_briefing()
+        return
+
+    # 2. 데일리 리캡 음성 명령
+    if any(k in cleaned for k in ["데일리 리캡", "내일 일정", "저녁 리캡", "하루 정리", "내일 뭐 있어", "리캡"]):
+        trigger_evening_recap()
+        return
+
+    # 3. 캘린더 등록 또는 일반 메모 판단
+    now_str = get_kst_now().strftime("%Y-%m-%d %H:%M:%S")
+    prompt = f"""
+    현재 한국 일시: {now_str}
+    들려온 음성 대화: "{cleaned}"
+    규칙:
+    1. 만남, 약속, 회의, 시간 언급이 있으면 type="calendar", title 생성, ISO 8601 계산 (한국 시간대 기준)
+    2. 그 외에는 type="memo", title에 요약
+    출력 JSON: {{"type": "calendar"|"memo", "title": "...", "time": "...", "start_iso": "..."}}
+    """
+    res = call_gemini(prompt)
+    if not res:
+        return
+
+    if res.get("type") == "calendar" and res.get("time"):
+        st.session_state.calendar_events.append({"time": res.get("time"), "title": res.get("title")})
+        iso_str = res.get("start_iso")
+        if iso_str:
+            add_event_to_google_calendar(res.get("title"), iso_str)
+        confirm_speech = f"네, {res.get('time')} {res.get('title')} 일정을 캘린더에 등록했습니다."
+        st.session_state.speech_text = confirm_speech
+        st.session_state.audio_b64 = create_audio_b64(confirm_speech)
+        st.session_state.is_speaking = True
+    else:
+        st.session_state.daily_logs.append(f"[{get_kst_now().strftime('%H:%M')}] {res.get('title', cleaned)}")
+        st.session_state.silent_alert = "📝 일상 메모가 기록되었습니다."
 
 def analyze_vision_and_speak(image_bytes: bytes):
     image_part = types.Part.from_bytes(data=image_bytes, mime_type="image/jpeg")
@@ -632,7 +624,7 @@ if st.session_state.is_speaking and st.session_state.audio_b64:
     audio_tag = f'<audio autoplay style="display:none;"><source src="data:audio/mp3;base64,{st.session_state.audio_b64}" type="audio/mp3"></audio>'
     st.markdown(audio_tag, unsafe_allow_html=True)
     
-    # 지정된 음성 출력 딜레이 공식
+    # 음성 재생 시간 지연
     text_len = len(st.session_state.speech_text)
     safe_duration = max(2.2, (text_len * 0.21) + 1.2)
     time.sleep(safe_duration)
@@ -695,15 +687,14 @@ continuous_voice_js = """
             clearTimeout(speechTimer);
             speechTimer = setTimeout(() => {
                 const finalSentence = (speechBuffer + " " + currentSpeech).trim();
-                if (finalSentence.length >= 4) {
+                if (finalSentence.length >= 2) {
                     btn.innerHTML = "⚡ 입력 접수됨 · 분석 중...";
                     btn.style.boxShadow = "0 0 10px rgba(254, 240, 138, 0.4)";
-                    const inputField = window.parent.document.querySelector('input[data-testid="stTextInputRootElement"] input');
+                    const inputField = window.parent.document.querySelector('input[aria-label="hidden_voice_carrier"]');
                     if (inputField) {
                         inputField.value = finalSentence;
                         inputField.dispatchEvent(new Event('input', { bubbles: true }));
                         inputField.dispatchEvent(new KeyboardEvent('keydown', {'key': 'Enter', 'bubbles': true}));
-                        inputField.blur();
                     }
                 }
                 speechBuffer = "";
@@ -715,7 +706,7 @@ continuous_voice_js = """
                         btn.style.boxShadow = "none";
                     }
                 }, 1000);
-            }, 1300);
+            }, 1200);
         };
 
         recognition.onend = function() {
@@ -753,14 +744,17 @@ continuous_voice_js = """
 """
 components.html(continuous_voice_js, height=45)
 
-user_input = st.text_input(
-    "일상 대화 입력",
-    placeholder="예: 내일 12시에 만나자",
-    key="main_daily_input",
+# 🔒 화면에는 보이지 않는 음성 및 비전 수신용 히든 필드 (CSS로 display:none 처리됨)
+hidden_voice_data = st.text_input(
+    "hidden_voice_carrier",
+    key="hidden_voice_carrier",
     label_visibility="collapsed"
 )
-if user_input and not st.session_state.is_speaking:
-    process_user_speech(user_input)
+if hidden_voice_data and not st.session_state.is_speaking:
+    user_speech_text = hidden_voice_data
+    # 즉시 처리 후 세션 값 비우기
+    st.session_state["hidden_voice_carrier"] = ""
+    process_user_speech(user_speech_text)
     st.rerun()
 
 hidden_vision_data = st.text_input(
@@ -771,6 +765,7 @@ hidden_vision_data = st.text_input(
 if hidden_vision_data and not st.session_state.is_speaking:
     try:
         raw_bytes = base64.b64decode(hidden_vision_data)
+        st.session_state["hidden_vision_carrier"] = ""
         analyze_vision_and_speak(raw_bytes)
     except Exception:
         pass
