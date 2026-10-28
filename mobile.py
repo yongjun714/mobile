@@ -15,144 +15,157 @@ import streamlit.components.v1 as components
 # ---------------------------------------------------------
 st.set_page_config(
     page_title="Ambient Core",
-    page_icon="🤖",
+    page_icon="✨",
     layout="wide",
     initial_sidebar_state="collapsed"
 )
 
 # ---------------------------------------------------------
-# 2. 자비스 원형 펄스 코어 & 반응형 좌우 대칭 CSS
+# 2. 모던 하이엔드 엠비언트 디자인 (Apple/OpenAI 스타일)
 # ---------------------------------------------------------
 st.markdown("""
 <style>
-    /* 배경 설정 */
+    @import url('https://fonts.googleapis.com/css2?family=Pretendard:wght@300;400;600;700&display=swap');
+
+    /* 글로벌 스타일 */
     .stApp {
-        background-color: #05070a;
-        color: #ffffff;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: radial-gradient(circle at 50% 20%, #0d131f 0%, #030508 100%);
+        color: #f1f5f9;
+        font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif;
     }
+    
     header, footer {visibility: hidden !important;}
 
-    /* 🖥️ PC 환경: 좌우 대칭 정중앙 배치 (최대 너비 640px) */
+    /* 🖥️ PC 환경: 중앙 대칭 슬림 기기 뷰 (최대 너비 480px) */
     @media (min-width: 768px) {
         .block-container {
-            max-width: 640px !important;
-            margin-left: auto !important;
-            margin-right: auto !important;
-            padding-top: 2rem !important;
-            padding-bottom: 3rem !important;
+            max-width: 480px !important;
+            margin: auto !important;
+            padding-top: 3.5rem !important;
+            padding-bottom: 4rem !important;
         }
     }
 
-    /* 📱 모바일 환경: 여백 없는 풀스크린 */
+    /* 📱 모바일 환경: 여백 최적화 풀스크린 */
     @media (max-width: 767px) {
         .block-container {
             width: 100% !important;
-            padding: 1rem 12px 2rem 12px !important;
+            padding: 1.5rem 16px 2.5rem 16px !important;
         }
     }
 
-    /* 🔮 자비스 원형 코어 컨테이너 */
-    .core-container {
+    /* ✨ 현대적인 다이나믹 오로라 오브 */
+    .orb-wrapper {
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        margin: 20px 0 30px 0;
+        margin: 15px 0 35px 0;
     }
 
-    /* 펄스 애니메이션 원 (Core Orb) */
-    .jarvis-circle {
-        width: 130px;
-        height: 130px;
+    .modern-orb {
+        width: 120px;
+        height: 120px;
         border-radius: 50%;
-        background: radial-gradient(circle, rgba(0, 240, 255, 0.8) 0%, rgba(0, 110, 255, 0.4) 60%, rgba(0, 0, 0, 0) 75%);
-        box-shadow: 0 0 35px rgba(0, 240, 255, 0.6), inset 0 0 25px rgba(0, 240, 255, 0.8);
-        border: 2px solid rgba(0, 240, 255, 0.7);
-        animation: pulseCore 3s infinite ease-in-out;
-        display: flex;
-        align-items: center;
-        justify-content: center;
+        background: radial-gradient(circle at 35% 35%, #70a6ff 0%, #3b82f6 40%, #1e1b4b 80%, #0b0f19 100%);
+        box-shadow: 
+            0 0 60px rgba(59, 130, 246, 0.45),
+            0 0 100px rgba(147, 51, 234, 0.25),
+            inset -10px -10px 25px rgba(0, 0, 0, 0.8),
+            inset 8px 8px 18px rgba(255, 255, 255, 0.4);
+        animation: breathGlow 4s ease-in-out infinite alternate;
         position: relative;
     }
 
-    /* 원 내부 회전 링 효과 */
-    .jarvis-circle::before {
+    .modern-orb::after {
         content: '';
         position: absolute;
-        width: 154px;
-        height: 154px;
+        top: -12px; left: -12px; right: -12px; bottom: -12px;
         border-radius: 50%;
-        border: 1px dashed rgba(0, 240, 255, 0.35);
-        animation: rotateRing 14s linear infinite;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        animation: spinSlow 20s linear infinite;
     }
 
-    @keyframes pulseCore {
-        0% { transform: scale(0.96); box-shadow: 0 0 25px rgba(0, 240, 255, 0.4); }
-        50% { transform: scale(1.05); box-shadow: 0 0 50px rgba(0, 240, 255, 0.85); }
-        100% { transform: scale(0.96); box-shadow: 0 0 25px rgba(0, 240, 255, 0.4); }
+    @keyframes breathGlow {
+        0% { transform: scale(0.96); filter: brightness(0.95); }
+        100% { transform: scale(1.04); filter: brightness(1.15); box-shadow: 0 0 80px rgba(59, 130, 246, 0.65), 0 0 120px rgba(147, 51, 234, 0.4); }
     }
 
-    @keyframes rotateRing {
+    @keyframes spinSlow {
         0% { transform: rotate(0deg); }
         100% { transform: rotate(360deg); }
     }
 
-    /* 타이틀 */
-    .core-title {
-        font-size: 1.5rem;
-        font-weight: 800;
-        letter-spacing: 2px;
-        color: #00f0ff;
-        text-shadow: 0 0 10px rgba(0, 240, 255, 0.5);
+    /* 미니멀 헤더 */
+    .ambient-brand {
         margin-top: 18px;
-        text-align: center;
+        font-size: 1.15rem;
+        font-weight: 600;
+        letter-spacing: 3px;
+        text-transform: uppercase;
+        color: #94a3b8;
     }
 
-    /* 카드 박스 */
-    .ambient-panel {
-        background: rgba(13, 17, 23, 0.85);
-        border: 1px solid #1f2937;
-        border-radius: 16px;
+    /* 글래스모피즘 카드 패널 */
+    .glass-card {
+        background: rgba(18, 24, 38, 0.6);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        border-radius: 20px;
         padding: 20px;
-        margin-bottom: 16px;
-        backdrop-filter: blur(8px);
+        margin-bottom: 18px;
+        backdrop-filter: blur(20px);
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.3);
     }
 
-    /* 음성 자막 */
+    /* 부드러운 음성 자막 바 */
     .speech-sub {
-        background: rgba(0, 240, 255, 0.08);
-        border-left: 3px solid #00f0ff;
-        padding: 12px 16px;
-        border-radius: 6px;
-        color: #e0faff;
+        background: rgba(59, 130, 246, 0.12);
+        border: 1px solid rgba(59, 130, 246, 0.25);
+        color: #e2e8f0;
+        padding: 14px 18px;
+        border-radius: 14px;
         font-size: 0.95rem;
-        text-align: left;
-        margin-bottom: 16px;
+        line-height: 1.5;
+        margin-bottom: 20px;
+        backdrop-filter: blur(10px);
     }
 
-    /* 버튼 스타일 */
+    /* 버튼 모던 리디자인 */
     .stButton > button {
         width: 100%;
-        border-radius: 10px;
-        background: #111827;
-        color: #00f0ff;
-        border: 1px solid rgba(0, 240, 255, 0.3);
-        padding: 12px 14px;
-        font-weight: 600;
-        font-size: 0.95rem;
-        transition: all 0.2s ease;
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.05);
+        color: #f8fafc;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        padding: 13px 18px;
+        font-weight: 500;
+        font-size: 0.92rem;
+        transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
     }
     .stButton > button:hover {
-        background: rgba(0, 240, 255, 0.15);
-        border-color: #00f0ff;
-        box-shadow: 0 0 12px rgba(0, 240, 255, 0.3);
+        background: rgba(255, 255, 255, 0.12);
+        border-color: rgba(255, 255, 255, 0.2);
+        transform: translateY(-1px);
+        color: #ffffff;
+    }
+
+    /* 텍스트 입력창 다듬기 */
+    .stTextInput > div > div > input {
+        border-radius: 14px !important;
+        background-color: rgba(255, 255, 255, 0.04) !important;
+        border: 1px solid rgba(255, 255, 255, 0.1) !important;
+        color: #f8fafc !important;
+        padding: 12px 16px !important;
+    }
+    .stTextInput > div > div > input:focus {
+        border-color: #60a5fa !important;
+        box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.2) !important;
     }
 </style>
 """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------
-# 3. 세션 상태 초기화
+# 3. 세션 상태 관리
 # ---------------------------------------------------------
 if "is_speaking" not in st.session_state:
     st.session_state.is_speaking = False
@@ -188,7 +201,7 @@ def get_calendar_service():
         return None
 
 # ---------------------------------------------------------
-# 5. 핵심 함수 (날씨, TTS, 캘린더)
+# 5. 핵심 유틸리티
 # ---------------------------------------------------------
 def get_live_weather(lat=37.5665, lon=126.9780):
     url = f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current_weather=true&timezone=Asia%2FSeoul"
@@ -197,8 +210,8 @@ def get_live_weather(lat=37.5665, lon=126.9780):
         curr = res.get("current_weather", {})
         temp = curr.get("temperature", "--")
         code = curr.get("weathercode", 0)
-        desc = "맑음" if code == 0 else "구름 조금" if code in [1, 2, 3] else "비/눈"
-        return f"서울 기온 {temp}도, 날씨는 {desc}입니다."
+        desc = "맑음" if code == 0 else "구름 조금" if code in [1, 2, 3] else "흐림/강수"
+        return f"현재 서울은 {temp}도이며, 날씨는 {desc}입니다."
     except Exception:
         return "기상 정보를 가져오지 못했습니다."
 
@@ -225,17 +238,17 @@ def add_calendar_event(summary, start_iso, end_iso):
         return False, str(e)
 
 # ---------------------------------------------------------
-# 6. 상단 원형 코어 (Orb)
+# 6. 상단 다이나믹 오브 (Orb Header)
 # ---------------------------------------------------------
 st.markdown("""
-<div class="core-container">
-    <div class="jarvis-circle"></div>
-    <div class="core-title">AMBIENT CORE</div>
+<div class="orb-wrapper">
+    <div class="modern-orb"></div>
+    <div class="ambient-brand">Ambient Core</div>
 </div>
 """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------
-# 7. 음성 재생 처리부 (딜레이 최적화)
+# 7. 오디오 재생 처리
 # ---------------------------------------------------------
 if st.session_state.is_speaking and st.session_state.audio_b64:
     st.markdown(f'<div class="speech-sub">🗣️ "{st.session_state.speech_text}"</div>', unsafe_allow_html=True)
@@ -257,16 +270,16 @@ if st.session_state.is_speaking and st.session_state.audio_b64:
     st.rerun()
 
 # ---------------------------------------------------------
-# 8. 실시간 브리핑 카드 (2열 대칭)
+# 8. 실시간 브리핑 영역 (글래스 카드)
 # ---------------------------------------------------------
-st.markdown('<div class="ambient-panel">', unsafe_allow_html=True)
+st.markdown('<div class="glass-card">', unsafe_allow_html=True)
 c1, c2 = st.columns(2)
 
 with c1:
-    if st.button("📢 모닝 브리핑", use_container_width=True):
+    if st.button("☀️ 모닝 브리핑", use_container_width=True):
         weather = get_live_weather()
         now = datetime.datetime.now().strftime("%m월 %d일 %H시 %M분")
-        text = f"현재 시각은 {now}이며, {weather} 오늘도 활기찬 하루 되세요."
+        text = f"{now} 기준, {weather} 좋은 하루 보내세요."
         st.session_state.speech_text = text
         st.session_state.audio_b64 = text_to_speech_b64(text)
         st.session_state.is_speaking = True
@@ -274,7 +287,7 @@ with c1:
 
 with c2:
     if st.button("🌙 데일리 리캡", use_container_width=True):
-        recap = "오늘 하루도 수고 많으셨습니다. 편안한 밤 보내세요."
+        recap = "오늘 하루도 수고 많으셨습니다. 편안한 밤 되세요."
         st.session_state.speech_text = recap
         st.session_state.audio_b64 = text_to_speech_b64(recap)
         st.session_state.is_speaking = True
@@ -282,16 +295,16 @@ with c2:
 st.markdown('</div>', unsafe_allow_html=True)
 
 # ---------------------------------------------------------
-# 9. 상시 음성 인식 UI
+# 9. 상시 음성 청취 (심플 다크 UI)
 # ---------------------------------------------------------
-st.markdown('<div class="ambient-panel">', unsafe_allow_html=True)
+st.markdown('<div class="glass-card">', unsafe_allow_html=True)
 components.html("""
-<div style="display:flex; flex-direction:column; align-items:center; gap:8px;">
-    <button id="listenBtn" style="width:100%; padding:11px; border-radius:8px; background:#0d1117; color:#00f0ff; border:1px solid rgba(0,240,255,0.4); font-weight:700; cursor:pointer;">
-        🎙️ 상시 음성 청취 시작
+<div style="display:flex; flex-direction:column; gap:10px;">
+    <button id="listenBtn" style="width:100%; padding:13px; border-radius:12px; background:rgba(255,255,255,0.06); color:#f1f5f9; border:1px solid rgba(255,255,255,0.12); font-weight:600; cursor:pointer; transition:0.2s;">
+        🎙️ 음성 인식 켜기
     </button>
-    <div id="transcriptBox" style="width:100%; min-height:36px; background:#05070a; border:1px solid #1f2937; border-radius:6px; padding:8px 12px; font-size:0.85rem; color:#8b949e; text-align:left;">
-        주변 음성을 감지 대기 중...
+    <div id="transcriptBox" style="width:100%; min-height:44px; background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.05); border-radius:10px; padding:10px 14px; font-size:0.88rem; color:#94a3b8; box-sizing:border-box;">
+        음성을 들을 준비가 되었습니다.
     </div>
 </div>
 
@@ -322,32 +335,38 @@ components.html("""
 
         recognition.onerror = function() {
             recognizing = false;
-            btn.innerText = "🎙️ 상시 음성 청취 시작";
+            btn.innerText = "🎙️ 음성 인식 켜기";
+            btn.style.background = "rgba(255,255,255,0.06)";
+            btn.style.borderColor = "rgba(255,255,255,0.12)";
         };
 
         btn.onclick = function() {
             if (recognizing) {
                 recognition.stop();
                 recognizing = false;
-                btn.innerText = "🎙️ 상시 음성 청취 시작";
+                btn.innerText = "🎙️ 음성 인식 켜기";
+                btn.style.background = "rgba(255,255,255,0.06)";
+                btn.style.borderColor = "rgba(255,255,255,0.12)";
             } else {
                 recognition.start();
                 recognizing = true;
-                btn.innerText = "🛑 청취 중지";
+                btn.innerText = "🛑 청취 중단";
+                btn.style.background = "rgba(239,68,68,0.15)";
+                btn.style.borderColor = "rgba(239,68,68,0.4)";
             }
         };
     } else {
-        box.innerText = "이 브라우저는 음성 인식을 지원하지 않습니다.";
+        box.innerText = "이 브라우저는 실시간 음성 인식을 지원하지 않습니다.";
     }
 </script>
-""", height=115)
+""", height=125)
 st.markdown('</div>', unsafe_allow_html=True)
 
 # ---------------------------------------------------------
 # 10. 스마트 일정 등록
 # ---------------------------------------------------------
-st.markdown('<div class="ambient-panel">', unsafe_allow_html=True)
-event_text = st.text_input("일정 등록", placeholder="예: 내일 오후 3시 팀 미팅", label_visibility="collapsed")
+st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+event_text = st.text_input("일정 등록", placeholder="등록할 일정 내용 (예: 내일 오후 3시 팀 미팅)", label_visibility="collapsed")
 
 if st.button("캘린더에 일정 등록", use_container_width=True):
     if event_text.strip():
