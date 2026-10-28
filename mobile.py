@@ -64,6 +64,9 @@ defaults = {
     "speaking_finished_time": 0.0,
     "vibrate_trigger": False,
     "voice_debug_log": "음성 대기 중",
+    "alarm_set_seconds": 0,
+    "alarm_label": "",
+    "stop_alarm_trigger": False,
 }
 for k, v in defaults.items():
     if k not in st.session_state:
@@ -277,21 +280,28 @@ def process_user_speech(user_text: str):
         return
     st.session_state["voice_debug_log"] = f"입력: '{cleaned}'"
 
-    # 1. 브리핑 키워드 매칭
+    # 1. 알람 끄기 / 중지 명령
+    if any(k in cleaned for k in ["알람 꺼", "알람꺼", "알람 멈춰", "타이머 꺼", "알람 중지", "스톱", "그만", "꺼줘"]):
+        st.session_state.stop_alarm_trigger = True
+        st.session_state["voice_debug_log"] += " -> 알람 중지 완료"
+        st.rerun()
+        return
+
+    # 2. 브리핑 키워드 매칭
     if any(k in cleaned for k in ["모닝 브리핑", "오늘 일정", "오늘일정", "아침 브리핑", "날씨 알려줘", "일정 브리핑", "오늘 뭐 있어"]):
         trigger_morning_briefing()
         st.rerun()
         return
 
-    # 2. 리캡 키워드 매칭
+    # 3. 리캡 키워드 매칭
     if any(k in cleaned for k in ["데일리 리캡", "내일 일정", "내일일정", "저녁 리캡", "하루 정리", "내일 뭐 있어", "리캡"]):
         trigger_evening_recap()
         st.rerun()
         return
 
-    # 3. 일정 취소/삭제 명령 판별
+    # 4. 일정 취소/삭제 명령 판별
     delete_keywords = ["취소", "삭제", "없애", "지워", "빼줘"]
-    if any(k in cleaned for k in delete_keywords):
+    if any(k in cleaned for k in delete_keywords) and not any(t in cleaned for t in ["타이머", "알람"]):
         raw_events = get_calendar_events_raw(days_ahead=7)
         if raw_events:
             events_candidates = [
@@ -318,23 +328,26 @@ def process_user_speech(user_text: str):
                     st.rerun()
                     return
 
-    # 4. 캘린더 등록
+    # 5. 타이머 / 알람 설정 및 캘린더 판별
     now_dt = get_kst_now()
     now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
 
     prompt = f"""
     현재 한국 시각: {now_str} (연도: {now_dt.year})
     음성 입력: "{cleaned}"
+
     지침:
-    1. '회의', '미팅', '약속', '일정' 또는 시간 언급이 있으면 type="calendar"로 설정하세요.
-    2. 시간 언급이 없다면 현재 시각({now_str}) 기준 1시간 뒤로 설정하세요.
-    3. 날짜/시간이 있으면 year, month, day, hour, minute을 정수로 추출하세요.
+    1. '타이머' 또는 'X분/초 뒤에 알려줘' 요청이면 type="timer"로 설정하고 seconds에 총 대기 초(integer)를 계산하세요.
+    2. '알람' 또는 'X시에 깨워줘' 요청이면 type="alarm"으로 설정하고 목표 시각(시, 분)까지 남은 초(integer)를 seconds에 넣으세요.
+    3. 회의, 미팅, 약속, 캘린더 일정 추가 요청이면 type="calendar"로 설정하세요.
     4. 잡담은 type="ignore"
+
     JSON 형식:
     {{
-        "type": "calendar"|"ignore",
-        "title": "일정 이름",
-        "time_str": "시간 표기 (예: 내일 15:00)",
+        "type": "timer"|"alarm"|"calendar"|"ignore",
+        "title": "일정/알람 라벨",
+        "seconds": 0,
+        "time_str": "시간 표기 (예: 내일 15:00 또는 3분 뒤)",
         "year": {now_dt.year},
         "month": 1~12,
         "day": 1~31,
@@ -347,7 +360,25 @@ def process_user_speech(user_text: str):
         st.session_state["voice_debug_log"] += " -> Gemini 응답 실패"
         return
 
-    if res.get("type") == "calendar" and res.get("title"):
+    req_type = res.get("type")
+
+    # 타이머 또는 알람 트리거
+    if req_type in ["timer", "alarm"] and res.get("seconds", 0) > 0:
+        sec = int(res.get("seconds"))
+        label = res.get("title", "알람")
+        time_display = res.get("time_str", f"{sec}초 뒤")
+        st.session_state.alarm_set_seconds = sec
+        st.session_state.alarm_label = label
+        now_tag = now_dt.strftime("%H:%M")
+        icon = "⏳" if req_type == "timer" else "⏰"
+        st.session_state.daily_logs.append(f"[{now_tag}] {icon} {label} 설정: {time_display}")
+        st.session_state.vibrate_trigger = True
+        st.session_state["voice_debug_log"] += f" -> {label} 설정 ({sec}초)"
+        st.rerun()
+        return
+
+    # 캘린더 등록 트리거
+    if req_type == "calendar" and res.get("title"):
         title = res.get("title", "회의")
         time_display = res.get("time_str", "지정 시간")
         try:
@@ -482,25 +513,22 @@ star_wave_canvas_html = f"""
         const cx = canvas.width / 2;
         const cy = canvas.height / 2;
 
-        // 처리/딜레이 시 타겟 반경을 34px로 수축(중심으로 응집), 평상시/발화 시 78px
         const targetRadius = isProcessing ? 34 : 78;
         currentBaseRadius += (targetRadius - currentBaseRadius) * 0.08;
 
-        // 속도: 처리 중일 때 빠르게 소용돌이, 발화 중일 때 활발, 평상시 잔잔
         const speed = isProcessing ? 0.055 : (isSpeaking ? 0.045 : 0.012);
         angleOffset += speed;
 
         ctx.save();
         ctx.translate(cx, cy);
         
-        // 중심 코어 글로우
         let coreGlow = "rgba(254, 240, 138, 0.25)";
         let glowRadius = 45;
         if (isProcessing) {{
-            coreGlow = "rgba(192, 132, 252, 0.65)"; // 보랏빛 응집
+            coreGlow = "rgba(192, 132, 252, 0.65)";
             glowRadius = 32;
         }} else if (isSpeaking) {{
-            coreGlow = "rgba(244, 114, 182, 0.55)"; // 네온 핑크
+            coreGlow = "rgba(244, 114, 182, 0.55)";
             glowRadius = 55;
         }}
         
@@ -512,7 +540,6 @@ star_wave_canvas_html = f"""
         ctx.arc(0, 0, glowRadius, 0, Math.PI * 2);
         ctx.fill();
 
-        // 십자 빔
         let beamColor = "rgba(255, 255, 255, 0.85)";
         let beamLen = 16;
         let beamThickness = 1.2;
@@ -539,7 +566,6 @@ star_wave_canvas_html = f"""
         ctx.fill();
         ctx.restore();
 
-        // 흩날리는 별무리 파티클
         particles.forEach((p) => {{
             const waveAmp = isProcessing ? 4 : (isSpeaking ? 20 : 6);
             const wave = Math.sin(p.baseAngle * 4 + angleOffset * p.freq + p.phase) * waveAmp;
@@ -599,9 +625,77 @@ st.markdown(
     unsafe_allow_html=True
 )
 
+# 스마트폰 햅틱 진동 피드백
 if st.session_state.vibrate_trigger:
     components.html("<script>if ('vibrate' in navigator) navigator.vibrate([200, 100, 200]);</script>", height=0, width=0)
     st.session_state.vibrate_trigger = False
+
+# ==========================================
+# ⏰ 브라우저 실시간 알람 & 타이머 웹 오디오 엔진
+# ==========================================
+alarm_seconds = st.session_state.alarm_set_seconds
+alarm_title = st.session_state.alarm_label
+stop_alarm_js = "true" if st.session_state.stop_alarm_trigger else "false"
+
+alarm_timer_js = f"""
+<script>
+    if (!window.ambientAudioCtx) {{
+        window.ambientAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }}
+
+    function playChimeBeep() {{
+        try {{
+            const ctx = window.ambientAudioCtx;
+            if (ctx.state === 'suspended') ctx.resume();
+
+            const notes = [523.25, 659.25, 783.99, 1046.50];
+            notes.forEach((freq, i) => {{
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(freq, ctx.currentTime + i * 0.16);
+                gain.gain.setValueAtTime(0.3, ctx.currentTime + i * 0.16);
+                gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.16 + 0.4);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start(ctx.currentTime + i * 0.16);
+                osc.stop(ctx.currentTime + i * 0.16 + 0.45);
+            }});
+
+            if ('vibrate' in navigator) {{
+                navigator.vibrate([400, 200, 400, 200, 600]);
+            }}
+        }} catch(e) {{}}
+    }}
+
+    if ({stop_alarm_js}) {{
+        if (window.activeAlarmInterval) {{
+            clearInterval(window.activeAlarmInterval);
+            window.activeAlarmInterval = null;
+        }}
+    }}
+
+    if ({alarm_seconds} > 0) {{
+        setTimeout(() => {{
+            playChimeBeep();
+            window.activeAlarmInterval = setInterval(playChimeBeep, 2500);
+            setTimeout(() => {{
+                if (window.activeAlarmInterval) {{
+                    clearInterval(window.activeAlarmInterval);
+                    window.activeAlarmInterval = null;
+                }}
+            }}, 30000);
+        }}, {alarm_seconds} * 1000);
+    }}
+</script>
+"""
+components.html(alarm_timer_js, height=0, width=0)
+
+if st.session_state.alarm_set_seconds > 0:
+    st.session_state.alarm_set_seconds = 0
+    st.session_state.alarm_label = ""
+if st.session_state.stop_alarm_trigger:
+    st.session_state.stop_alarm_trigger = False
 
 # ==========================================
 # 🔊 브라우저 자동 재생 차단 해제형 오디오 플레이어
@@ -707,7 +801,7 @@ if hidden_voice_data and not st.session_state.is_speaking:
             st.session_state.is_processing = False
 
 # ==========================================
-# ⚙️ 서랍 모니터링 패널 (수동 버튼 완전 제거)
+# ⚙️ 서랍 모니터링 패널 (상태 확인 전용)
 # ==========================================
 st.write("<div style='height: 20px;'></div>", unsafe_allow_html=True)
 with st.expander("⚙️ Controls & Sync Panel", expanded=False):
