@@ -261,7 +261,7 @@ def create_audio_b64(text: str) -> str:
     fp.seek(0)
     return base64.b64encode(fp.read()).decode()
 
-def trigger_morning_briefing():
+def trigger_morning_briefing(wake_up_prefix: bool = False):
     today = get_kst_now().date()
     today_events = get_calendar_events_for_date(today)
     event_titles = [ev["text"] if isinstance(ev, dict) else ev for ev in today_events]
@@ -272,17 +272,20 @@ def trigger_morning_briefing():
     if rain_prob >= 40:
         umbrella_instruction = "강수 확률이 높으므로, 브리핑 말미에 '외출 시 우산 꼭 챙기세요'라는 다정한 우산 권유를 반드시 포함하세요."
 
+    prefix_guide = "알람을 끄고 일어난 사용자에게 '좋은 아침입니다, 개운하게 일어나셨나요?' 같은 친근한 아침 기상 멘트로 시작하세요." if wake_up_prefix else "정중하고 활기찬 한국어 2~3문장으로 모닝 브리핑을 작성하세요."
+
     prompt = f"""
     현재 날씨: {weather_desc}
     오늘 일정: {fallback_cal}
     지침:
-    1. 정중하고 활기찬 한국어 2~3문장으로 모닝 브리핑을 작성하세요.
+    1. {prefix_guide}
     2. {umbrella_instruction}
     JSON: {{"speech": "..."}}
     """
     res = call_gemini(prompt)
+    fallback_prefix = "좋은 아침입니다! " if wake_up_prefix else "좋은 아침입니다. "
     fallback_umbrella = " 비 예보가 있으니 우산 꼭 챙기세요!" if rain_prob >= 40 else ""
-    speech = res.get("speech") if (res and res.get("speech")) else f"좋은 아침입니다. {weather_desc}. {fallback_cal}{fallback_umbrella} 오늘도 힘찬 하루 보내세요."
+    speech = res.get("speech") if (res and res.get("speech")) else f"{fallback_prefix}{weather_desc}. {fallback_cal}{fallback_umbrella} 오늘도 힘찬 하루 보내세요."
     st.session_state.speech_text = speech
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
@@ -308,34 +311,65 @@ def trigger_evening_recap():
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
 
+# 💡 최근 메모/생각 음성 확인
+def trigger_read_recent_memos():
+    memos = [log for log in st.session_state.daily_logs if "💡 생각:" in log]
+    if not memos:
+        speech = "현재 기록된 메모나 생각이 없습니다."
+    else:
+        recent = memos[-3:]
+        cleaned_memos = [m.split("💡 생각:")[1].strip() for m in recent]
+        memo_str = ", ".join(cleaned_memos)
+        prompt = f"""
+        사용자의 최근 메모 목록: {memo_str}
+        위 메모들을 바탕으로 '최근 남겨주신 메모는 다음과 같습니다...' 형태로 자연스럽고 간결한 1~2문장의 음성 안내를 작성하세요.
+        JSON: {{"speech": "..."}}
+        """
+        res = call_gemini(prompt)
+        speech = res.get("speech") if (res and res.get("speech")) else f"최근 남겨주신 메모는 {memo_str} 입니다."
+        
+    st.session_state.speech_text = speech
+    st.session_state.audio_b64 = create_audio_b64(speech)
+    st.session_state.is_speaking = True
+
 def process_user_speech(user_text: str):
     cleaned = user_text.strip()
     if len(cleaned) < 2:
         return
     st.session_state["voice_debug_log"] = f"입력: '{cleaned}'"
 
-    # 1. 알람 끄기 / 타이머 취소 명령
+    # 1. 알람 끄기 -> 모닝 브리핑 자동 연계
     if any(k in cleaned for k in ["알람 꺼", "알람꺼", "알람 멈춰", "타이머 꺼", "타이머 취소", "알람 중지", "스톱", "그만", "꺼줘"]):
+        was_alarm = bool(st.session_state.alarm_badge_str)
         st.session_state.stop_alarm_trigger = True
         st.session_state.timer_target_epoch = 0
         st.session_state.alarm_badge_str = ""
         st.session_state["voice_debug_log"] += " -> 알람/타이머 해제"
+        
+        if was_alarm:
+            trigger_morning_briefing(wake_up_prefix=True)
         st.rerun()
         return
 
-    # 2. 브리핑 키워드
+    # 2. 최근 메모 / 생각 확인 질의
+    if any(k in cleaned for k in ["메모 알려줘", "메모 확인", "생각 확인", "아까 뭐라고 메모", "메모 뭐 있어", "생각 뭐 있어", "메모 읽어줘"]):
+        trigger_read_recent_memos()
+        st.rerun()
+        return
+
+    # 3. 브리핑 키워드
     if any(k in cleaned for k in ["모닝 브리핑", "오늘 일정", "오늘일정", "아침 브리핑", "날씨 알려줘", "일정 브리핑", "오늘 뭐 있어"]):
         trigger_morning_briefing()
         st.rerun()
         return
 
-    # 3. 리캡 키워드
+    # 4. 리캡 키워드
     if any(k in cleaned for k in ["데일리 리캡", "내일 일정", "내일일정", "저녁 리캡", "하루 정리", "내일 뭐 있어", "리캡"]):
         trigger_evening_recap()
         st.rerun()
         return
 
-    # 4. 일정 취소/삭제 명령
+    # 5. 일정 취소/삭제 명령
     delete_keywords = ["취소", "삭제", "없애", "지워", "빼줘"]
     if any(k in cleaned for k in delete_keywords) and not any(t in cleaned for t in ["타이머", "알람", "메모"]):
         raw_events = get_calendar_events_raw(days_ahead=7)
@@ -362,7 +396,7 @@ def process_user_speech(user_text: str):
                     st.rerun()
                     return
 
-    # 5. 자연스러운 빠른 메모(~하기, ~해야지) / 타이머 / 알람 / 캘린더 정밀 분류
+    # 6. 자연스러운 빠른 메모(~하기, ~해야지) / 타이머 / 알람 / 캘린더 정밀 분류
     now_dt = get_kst_now()
     now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -403,7 +437,7 @@ def process_user_speech(user_text: str):
 
     req_type = res.get("type")
 
-    # 💡 1. 휘발성 빠른 메모 / 생각 캡처 (무음 단타 진동)
+    # 💡 빠른 메모 / 생각 캡처
     if req_type == "memo":
         memo_content = res.get("content") or res.get("title") or cleaned
         now_tag = now_dt.strftime("%H:%M")
@@ -413,7 +447,7 @@ def process_user_speech(user_text: str):
         st.rerun()
         return
 
-    # ⏳ 2. 타이머 설정
+    # ⏳ 타이머 설정
     if req_type == "timer" and res.get("seconds", 0) > 0:
         sec = int(res.get("seconds"))
         st.session_state.timer_target_epoch = time.time() + sec
@@ -425,7 +459,7 @@ def process_user_speech(user_text: str):
         st.rerun()
         return
 
-    # ⏰ 3. 알람 설정
+    # ⏰ 알람 설정
     if req_type == "alarm" and res.get("seconds", 0) > 0:
         sec = int(res.get("seconds"))
         time_badge = res.get("time_str", "알람")
@@ -438,7 +472,7 @@ def process_user_speech(user_text: str):
         st.rerun()
         return
 
-    # 📅 4. 캘린더 등록
+    # 📅 캘린더 등록
     if req_type == "calendar" and res.get("title"):
         title = res.get("title", "회의")
         time_display = res.get("time_str", "지정 시간")
@@ -544,13 +578,31 @@ is_processing_js = "true" if st.session_state.is_processing else "false"
 timer_target = st.session_state.timer_target_epoch
 alarm_badge = st.session_state.alarm_badge_str
 
-# 🌌 캔버스 직접 터치(1회: 알람정지 / 더블탭: 브리핑) 통합 캔버스
+# 🌌 캔버스 직접 터치 + Screen Wake Lock API 통합 캔버스
 star_wave_canvas_html = f"""
 <div style="display: flex; justify-content: center; align-items: center; width: 100%; height: 240px; position: relative; cursor: pointer;">
     <canvas id="starWaveCanvas" width="240" height="240" style="background: transparent;"></canvas>
 </div>
 
 <script>
+    // 💡 Screen Wake Lock API: 화면 자동 꺼짐 완전 방지
+    let wakeLockSentinel = null;
+    async function requestScreenWakeLock() {{
+        try {{
+            if ('wakeLock' in navigator) {{
+                wakeLockSentinel = await navigator.wakeLock.request('screen');
+            }}
+        }} catch(err) {{}}
+    }}
+    requestScreenWakeLock();
+
+    // 사용자가 다른 탭/앱을 다녀왔을 때 Wake Lock 재체결
+    document.addEventListener('visibilitychange', async () => {{
+        if (wakeLockSentinel !== null && document.visibilityState === 'visible') {{
+            await requestScreenWakeLock();
+        }}
+    }});
+
     const canvas = document.getElementById('starWaveCanvas');
     const ctx = canvas.getContext('2d');
     let isSpeaking = {is_active_js};
@@ -574,6 +626,9 @@ star_wave_canvas_html = f"""
     }}
 
     canvas.addEventListener('click', function(e) {{
+        // 클릭 시 인터랙션 락 재갱신
+        requestScreenWakeLock();
+
         const currentTime = new Date().getTime();
         const tapLength = currentTime - lastTapTime;
         clearTimeout(tapTimeout);
