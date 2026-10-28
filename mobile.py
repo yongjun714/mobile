@@ -521,7 +521,7 @@ if st.session_state.is_speaking and st.session_state.audio_b64:
     st.markdown(audio_tag, unsafe_allow_html=True)
     
     text_len = len(st.session_state.speech_text)
-    safe_duration = max(2.2, (text_len * 0.19) + 1.2)
+    safe_duration = max(2.2, (text_len * 0.22) + 1.2)
     time.sleep(safe_duration)
     
     st.session_state.is_speaking = False
