@@ -54,10 +54,9 @@ client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 # 세션 초기화
 defaults = {
     "is_speaking": False,
+    "is_processing": False,
     "speech_text": "",
     "audio_b64": "",
-    "app_mode": "일상 라이프 케어",
-    "mode_manual_override": False,
     "daily_logs": [],
     "calendar_events": [],
     "cal_debug_err": "연결 준비 완료",
@@ -69,17 +68,6 @@ defaults = {
 for k, v in defaults.items():
     if k not in st.session_state:
         st.session_state[k] = v
-
-def evaluate_auto_mode():
-    if st.session_state.mode_manual_override:
-        return st.session_state.app_mode
-    now = get_kst_now()
-    if now.weekday() < 5 and (9 <= now.hour < 18):
-        return "딥워크 몰입 모드"
-    return "일상 라이프 케어"
-
-if not st.session_state.mode_manual_override:
-    st.session_state.app_mode = evaluate_auto_mode()
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def get_live_weather(lat=37.5665, lon=126.9780):
@@ -107,7 +95,7 @@ SERVICE_ACCOUNT_FILE = 'service_account.json'
 SCOPES = ['https://www.googleapis.com/auth/calendar']
 
 # ==========================================
-# 📅 캘린더 연동 함수
+# 📅 캘린더 연동 함수 (조회/등록/삭제)
 # ==========================================
 @st.cache_resource(show_spinner=False)
 def get_cached_calendar_service():
@@ -126,6 +114,24 @@ def get_cached_calendar_service():
         return build('calendar', 'v3', credentials=creds, cache_discovery=False)
     except Exception:
         return None
+
+def get_calendar_events_raw(days_ahead: int = 7):
+    service = get_cached_calendar_service()
+    if not service:
+        return []
+    try:
+        start_dt = get_kst_now().isoformat()
+        end_dt = (get_kst_now() + datetime.timedelta(days=days_ahead)).isoformat()
+        events_result = service.events().list(
+            calendarId=TARGET_CALENDAR_ID,
+            timeMin=start_dt,
+            timeMax=end_dt,
+            singleEvents=True,
+            orderBy='startTime'
+        ).execute()
+        return events_result.get('items', [])
+    except Exception:
+        return []
 
 def get_calendar_events_for_date(target_date: datetime.date):
     service = get_cached_calendar_service()
@@ -181,8 +187,18 @@ def add_event_to_google_calendar(summary: str, start_dt: datetime.datetime, dura
         st.session_state["cal_debug_err"] = f"등록 실패: {err_msg}"
         return False, err_msg
 
+def delete_event_from_google_calendar(event_id: str):
+    service = get_cached_calendar_service()
+    if not service:
+        return False
+    try:
+        service.events().delete(calendarId=TARGET_CALENDAR_ID, eventId=event_id).execute()
+        return True
+    except Exception:
+        return False
+
 # ==========================================
-# 🤖 Gemini API 호출
+# 🤖 Gemini API 호출 (3.x 세대 폴백)
 # ==========================================
 def call_gemini(prompt: str) -> dict:
     if not client:
@@ -239,13 +255,18 @@ def trigger_evening_recap():
     tomorrow = get_kst_now().date() + datetime.timedelta(days=1)
     tomorrow_events = get_calendar_events_for_date(tomorrow)
     fallback_cal = f"내일 예정된 주요 일정은 {', '.join(tomorrow_events)}입니다." if tomorrow_events else "내일 예정된 특별한 일정은 없습니다."
+    
     prompt = f"""
     내일 일정: {fallback_cal}
-    하루 노고를 위로하고 내일 일정을 안내하는 차분한 한국어 2문장을 작성하세요.
+    요청사항:
+    1. 오늘 하루 동안의 노고를 진심으로 격려하세요.
+    2. 내일 예정된 주요 일정을 차분하게 안내하세요.
+    3. '오늘 하루도 정말 고생 많으셨습니다. 내일을 위해 편안한 밤 보내세요.'와 같이 따뜻한 마무리 인사로 끝맺으세요.
+    4. 총 2~3문장 이내의 단정하고 포근한 한국어로 작성하세요.
     JSON: {{"speech": "..."}}
     """
     res = call_gemini(prompt)
-    speech = res.get("speech") if (res and res.get("speech")) else f"오늘 하루도 수고 많으셨습니다. {fallback_cal} 편안한 밤 보내세요."
+    speech = res.get("speech") if (res and res.get("speech")) else f"오늘 하루도 정말 고생 많으셨습니다. {fallback_cal} 내일을 위해 푹 쉬시고 좋은 밤 되세요."
     st.session_state.speech_text = speech
     st.session_state.audio_b64 = create_audio_b64(speech)
     st.session_state.is_speaking = True
@@ -268,7 +289,36 @@ def process_user_speech(user_text: str):
         st.rerun()
         return
 
-    # 3. 캘린더 등록
+    # 3. 일정 취소/삭제 명령 판별
+    delete_keywords = ["취소", "삭제", "없애", "지워", "빼줘"]
+    if any(k in cleaned for k in delete_keywords):
+        raw_events = get_calendar_events_raw(days_ahead=7)
+        if raw_events:
+            events_candidates = [
+                {"id": ev.get("id"), "summary": ev.get("summary", ""), "start": ev.get("start", {})}
+                for ev in raw_events
+            ]
+            del_prompt = f"""
+            사용자가 일정 취소/삭제를 요청했습니다: "{cleaned}"
+            현재 등록된 일정 목록: {json.dumps(events_candidates, ensure_ascii=False)}
+
+            요청한 일정과 가장 일치하는 일정의 id와 summary를 찾아 아래 JSON으로 반환하세요.
+            일치하는 일정이 없으면 id를 null로 반환하세요.
+            JSON: {{"id": "이벤트ID 또는 null", "summary": "일정 이름"}}
+            """
+            del_res = call_gemini(del_prompt)
+            if del_res and del_res.get("id"):
+                del_id = del_res.get("id")
+                del_title = del_res.get("summary", "일정")
+                if delete_event_from_google_calendar(del_id):
+                    now_tag = get_kst_now().strftime("%H:%M")
+                    st.session_state.daily_logs.append(f"[{now_tag}] 🗑️ 캘린더 일정 취소: {del_title}")
+                    st.session_state.vibrate_trigger = True
+                    st.session_state["voice_debug_log"] += f" -> '{del_title}' 삭제 완료"
+                    st.rerun()
+                    return
+
+    # 4. 캘린더 등록
     now_dt = get_kst_now()
     now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -325,7 +375,7 @@ def process_user_speech(user_text: str):
         st.rerun()
 
 # ==========================================
-# 🌌 UI 스타일링
+# 🌌 UI 스타일링 (어두워짐 방지)
 # ==========================================
 st.markdown(
     """
@@ -371,8 +421,9 @@ div[data-testid="stToastContainer"] {
     font-weight: 500;
 }
 .status-idle { color: #fef08a; }
-.status-deepwork { color: #60a5fa; }
 .status-active { color: #f472b6; font-weight: 600; }
+.status-busy { color: #c084fc; font-weight: 600; }
+
 .sub-caption {
     font-size: 0.75rem;
     color: #4b5563;
@@ -390,7 +441,6 @@ div[data-testid="stToastContainer"] {
 }
 [data-testid="stExpander"] { background-color: transparent !important; border: 1px solid #1f2937 !important; border-radius: 12px !important; }
 details > summary { color: #9ca3af !important; font-size: 0.75rem !important; justify-content: center !important; }
-.stButton > button { background-color: transparent !important; border: 1px solid #1f2937 !important; color: #9ca3af !important; border-radius: 20px !important; width: 100%; }
 div[data-testid="stTextInput"] { display: none !important; }
 </style>
 """,
@@ -398,8 +448,9 @@ div[data-testid="stTextInput"] { display: none !important; }
 )
 
 is_active_js = "true" if st.session_state.is_speaking else "false"
+is_processing_js = "true" if st.session_state.is_processing else "false"
 
-# 🌌 원형 스파클 캔버스
+# 🌌 딜레이/처리 시 중심 응집(Convergence) 원형 스파클 캔버스
 star_wave_canvas_html = f"""
 <div style="display: flex; justify-content: center; align-items: center; width: 100%; height: 240px; position: relative;">
     <canvas id="starWaveCanvas" width="240" height="240" style="background: transparent;"></canvas>
@@ -409,9 +460,10 @@ star_wave_canvas_html = f"""
     const canvas = document.getElementById('starWaveCanvas');
     const ctx = canvas.getContext('2d');
     let isSpeaking = {is_active_js};
+    let isProcessing = {is_processing_js};
 
     const numPoints = 85; 
-    const baseRadius = 78;
+    let currentBaseRadius = 78;
     let angleOffset = 0;
 
     const particles = [];
@@ -430,24 +482,52 @@ star_wave_canvas_html = f"""
         const cx = canvas.width / 2;
         const cy = canvas.height / 2;
 
-        angleOffset += isSpeaking ? 0.045 : 0.012;
+        // 처리/딜레이 시 타겟 반경을 34px로 수축(중심으로 응집), 평상시/발화 시 78px
+        const targetRadius = isProcessing ? 34 : 78;
+        currentBaseRadius += (targetRadius - currentBaseRadius) * 0.08;
+
+        // 속도: 처리 중일 때 빠르게 소용돌이, 발화 중일 때 활발, 평상시 잔잔
+        const speed = isProcessing ? 0.055 : (isSpeaking ? 0.045 : 0.012);
+        angleOffset += speed;
 
         ctx.save();
         ctx.translate(cx, cy);
         
-        const coreGlow = isSpeaking ? "rgba(244, 114, 182, 0.55)" : "rgba(254, 240, 138, 0.25)";
-        const radGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, isSpeaking ? 55 : 45);
+        // 중심 코어 글로우
+        let coreGlow = "rgba(254, 240, 138, 0.25)";
+        let glowRadius = 45;
+        if (isProcessing) {{
+            coreGlow = "rgba(192, 132, 252, 0.65)"; // 보랏빛 응집
+            glowRadius = 32;
+        }} else if (isSpeaking) {{
+            coreGlow = "rgba(244, 114, 182, 0.55)"; // 네온 핑크
+            glowRadius = 55;
+        }}
+        
+        const radGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, glowRadius);
         radGrad.addColorStop(0, coreGlow);
         radGrad.addColorStop(1, "transparent");
         ctx.fillStyle = radGrad;
         ctx.beginPath();
-        ctx.arc(0, 0, isSpeaking ? 55 : 45, 0, Math.PI * 2);
+        ctx.arc(0, 0, glowRadius, 0, Math.PI * 2);
         ctx.fill();
 
-        const beamColor = isSpeaking ? "rgba(244, 114, 182, 0.95)" : "rgba(255, 255, 255, 0.85)";
-        const beamLen = isSpeaking ? 22 : 16;
+        // 십자 빔
+        let beamColor = "rgba(255, 255, 255, 0.85)";
+        let beamLen = 16;
+        let beamThickness = 1.2;
+        if (isProcessing) {{
+            beamColor = "rgba(192, 132, 252, 0.95)";
+            beamLen = 10;
+            beamThickness = 1.5;
+        }} else if (isSpeaking) {{
+            beamColor = "rgba(244, 114, 182, 0.95)";
+            beamLen = 22;
+            beamThickness = 1.8;
+        }}
+
         ctx.strokeStyle = beamColor;
-        ctx.lineWidth = isSpeaking ? 1.8 : 1.2;
+        ctx.lineWidth = beamThickness;
         ctx.beginPath();
         ctx.moveTo(-beamLen, 0); ctx.lineTo(beamLen, 0);
         ctx.moveTo(0, -beamLen); ctx.lineTo(0, beamLen);
@@ -455,14 +535,16 @@ star_wave_canvas_html = f"""
 
         ctx.fillStyle = "#ffffff";
         ctx.beginPath();
-        ctx.arc(0, 0, isSpeaking ? 3.5 : 2.5, 0, Math.PI * 2);
+        ctx.arc(0, 0, isSpeaking ? 3.5 : (isProcessing ? 2.0 : 2.5), 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
+        // 흩날리는 별무리 파티클
         particles.forEach((p) => {{
-            const wave = Math.sin(p.baseAngle * 4 + angleOffset * p.freq + p.phase) * (isSpeaking ? 20 : 6);
-            const secondaryWave = Math.cos(p.baseAngle * 3 - angleOffset * 3) * (isSpeaking ? 10 : 3);
-            const r = baseRadius + wave + secondaryWave;
+            const waveAmp = isProcessing ? 4 : (isSpeaking ? 20 : 6);
+            const wave = Math.sin(p.baseAngle * 4 + angleOffset * p.freq + p.phase) * waveAmp;
+            const secondaryWave = Math.cos(p.baseAngle * 3 - angleOffset * 3) * (isProcessing ? 2 : 3);
+            const r = currentBaseRadius + wave + secondaryWave;
             
             const currentAngle = p.baseAngle + (angleOffset * 0.4);
             const x = cx + Math.cos(currentAngle) * r;
@@ -470,9 +552,13 @@ star_wave_canvas_html = f"""
 
             ctx.save();
             ctx.beginPath();
-            ctx.arc(x, y, isSpeaking ? p.size * 1.35 : p.size, 0, Math.PI * 2);
+            ctx.arc(x, y, isProcessing ? p.size * 0.85 : (isSpeaking ? p.size * 1.35 : p.size), 0, Math.PI * 2);
 
-            if (isSpeaking) {{
+            if (isProcessing) {{
+                ctx.fillStyle = `rgba(192, 132, 252, ${{p.alpha}})`;
+                ctx.shadowColor = '#c084fc';
+                ctx.shadowBlur = 8;
+            }} else if (isSpeaking) {{
                 ctx.fillStyle = `rgba(244, 114, 182, ${{p.alpha}})`;
                 ctx.shadowColor = '#f43f5e';
                 ctx.shadowBlur = 10;
@@ -493,8 +579,16 @@ star_wave_canvas_html = f"""
 </script>
 """
 
-status_text = "개입 안내 전달 중" if st.session_state.is_speaking else f"{st.session_state.app_mode} 상시 경청 중"
-status_class = "ambient-status status-active" if st.session_state.is_speaking else ("ambient-status status-idle" if st.session_state.app_mode == "일상 라이프 케어" else "ambient-status status-deepwork")
+# 상태 텍스트
+if st.session_state.is_speaking:
+    status_text = "개입 안내 전달 중"
+    status_class = "ambient-status status-active"
+elif st.session_state.is_processing:
+    status_text = "음성 분석 및 동기화 중"
+    status_class = "ambient-status status-busy"
+else:
+    status_text = "상시 자율 경청 중"
+    status_class = "ambient-status status-idle"
 
 st.markdown('<div class="ambient-container">', unsafe_allow_html=True)
 components.html(star_wave_canvas_html, height=240)
@@ -515,13 +609,11 @@ if st.session_state.vibrate_trigger:
 if st.session_state.is_speaking and st.session_state.audio_b64:
     st.markdown(f'<div class="speech-sub">🗣️ "{st.session_state.speech_text}"</div>', unsafe_allow_html=True)
     
-    # 브라우저 Autoplay 보안 정책을 Web Audio Context로 우회 실행
     audio_player_js = f"""
     <script>
         const audioSrc = "data:audio/mp3;base64,{st.session_state.audio_b64}";
         const audio = new Audio(audioSrc);
         audio.play().catch(function(e) {{
-            // 만약 브라우저가 막았다면 음소거 해제 후 즉시 강제 재생 시도
             audio.muted = false;
             audio.play();
         }});
@@ -580,6 +672,7 @@ continuous_headless_voice_js = f"""
                         currentSpeech += event.results[i][0].transcript;
                     }}
                 }}
+
                 clearTimeout(speechTimer);
                 speechTimer = setTimeout(() => {{
                     const finalSentence = (speechBuffer + " " + currentSpeech).trim();
@@ -609,37 +702,17 @@ if hidden_voice_data and not st.session_state.is_speaking:
         st.session_state.last_processed_payload = hidden_voice_data
         real_text = hidden_voice_data.split("|||", 1)[1] if "|||" in hidden_voice_data else hidden_voice_data
         if (time.time() - st.session_state.speaking_finished_time) > 1.5:
+            st.session_state.is_processing = True
             process_user_speech(real_text)
+            st.session_state.is_processing = False
 
-# 서랍 제어 패널
+# ==========================================
+# ⚙️ 서랍 모니터링 패널 (수동 버튼 완전 제거)
+# ==========================================
 st.write("<div style='height: 20px;'></div>", unsafe_allow_html=True)
 with st.expander("⚙️ Controls & Sync Panel", expanded=False):
-    auto_status = "자동 판별 중" if not st.session_state.mode_manual_override else "수동 고정 모드"
-    st.write(f"현재 상태: `{auto_status}` | 대상: `{TARGET_CALENDAR_ID}`")
+    st.write(f"연동 계정: `{TARGET_CALENDAR_ID}`")
     
-    mode_choice = st.radio(
-        "운영 모드",
-        ["일상 라이프 케어", "딥워크 몰입 모드"],
-        index=0 if st.session_state.app_mode == "일상 라이프 케어" else 1,
-        horizontal=True,
-        label_visibility="collapsed"
-    )
-    if mode_choice != st.session_state.app_mode:
-        st.session_state.app_mode = mode_choice
-        st.session_state.mode_manual_override = True
-        st.rerun()
-
-    c1, c2 = st.columns(2)
-    with c1:
-        if st.button("☀️ 모닝 브리핑"):
-            trigger_morning_briefing()
-            st.rerun()
-    with c2:
-        if st.button("🌙 데일리 리캡"):
-            trigger_evening_recap()
-            st.rerun()
-
-    st.markdown("---")
     st.markdown("**🎙️ 음성 인식 진단 상태**")
     st.code(st.session_state.get("voice_debug_log", "기록 없음"), language="text")
 
