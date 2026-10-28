@@ -188,24 +188,33 @@ def add_event_to_google_calendar(summary: str, start_dt: datetime.datetime, dura
         return False, err_msg
 
 # ==========================================
-# 🤖 Gemini API 호출 (최신 공식 모델 적용)
+# 🤖 Gemini API 호출 (gemini-3.8-flash 적용)
 # ==========================================
 def call_gemini(prompt: str) -> dict:
     if not client:
         return None
-    try:
-        res = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=[prompt],
-            config={
-                "response_mime_type": "application/json",
-                "temperature": 0.1
-            }
-        )
-        return json.loads(res.text)
-    except Exception as e:
-        st.session_state["voice_debug_log"] = f"Gemini 오류: {e}"
-        return None
+    
+    model_name = "gemini-3.8-flash"
+    
+    for attempt in range(2):
+        try:
+            res = client.models.generate_content(
+                model=model_name,
+                contents=[prompt],
+                config={
+                    "response_mime_type": "application/json",
+                    "temperature": 0.1
+                }
+            )
+            return json.loads(res.text)
+        except Exception as e:
+            err_msg = str(e)
+            if attempt == 0 and ("503" in err_msg or "UNAVAILABLE" in err_msg):
+                time.sleep(0.7)
+                continue
+            st.session_state["voice_debug_log"] = f"Gemini 오류: {err_msg}"
+            return None
+    return None
 
 def create_audio_b64(text: str) -> str:
     fp = io.BytesIO()
@@ -340,7 +349,7 @@ def process_user_speech(user_text: str):
         st.rerun()
 
 # ==========================================
-# 🌌 UI 및 비주얼 캔버스
+# 🌌 UI 스타일링 및 별빛 오라클 캔버스
 # ==========================================
 st.markdown(
     """
@@ -397,34 +406,99 @@ div[data-testid="stTextInput"] { display: none !important; }
 )
 
 is_active_js = "true" if st.session_state.is_speaking else "false"
+
+# 🌌 원래의 십자 빔 + 글로우 + 흩날리는 별무리 캔버스
 star_wave_canvas_html = f"""
-<div style="display: flex; justify-content: center; align-items: center; width: 100%; height: 240px;">
-    <canvas id="starWaveCanvas" width="240" height="240"></canvas>
+<div style="display: flex; justify-content: center; align-items: center; width: 100%; height: 240px; position: relative;">
+    <canvas id="starWaveCanvas" width="240" height="240" style="background: transparent;"></canvas>
 </div>
+
 <script>
     const canvas = document.getElementById('starWaveCanvas');
     const ctx = canvas.getContext('2d');
     const isSpeaking = {is_active_js};
+
+    const numPoints = 85; 
+    const baseRadius = 78;
     let angleOffset = 0;
+
+    const particles = [];
+    for (let i = 0; i < numPoints; i++) {{
+        particles.push({{
+            baseAngle: (i / numPoints) * Math.PI * 2,
+            size: Math.random() * 1.8 + 0.8,
+            freq: Math.random() * 3 + 2,
+            phase: Math.random() * Math.PI * 2,
+            alpha: Math.random() * 0.5 + 0.5
+        }});
+    }}
+
     function draw() {{
-        ctx.clearRect(0, 0, 240, 240);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const cx = canvas.width / 2;
+        const cy = canvas.height / 2;
+
         angleOffset += isSpeaking ? 0.035 : 0.012;
+
         ctx.save();
-        ctx.translate(120, 120);
-        ctx.fillStyle = isSpeaking ? "#f472b6" : "#fef08a";
+        ctx.translate(cx, cy);
+        
+        // 중심 코어 글로우
+        const coreGlow = isSpeaking ? "rgba(244, 114, 182, 0.4)" : "rgba(254, 240, 138, 0.25)";
+        const radGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, 45);
+        radGrad.addColorStop(0, coreGlow);
+        radGrad.addColorStop(1, "transparent");
+        ctx.fillStyle = radGrad;
         ctx.beginPath();
-        ctx.arc(0, 0, 4, 0, Math.PI * 2);
+        ctx.arc(0, 0, 45, 0, Math.PI * 2);
         ctx.fill();
-        for (let i = 0; i < 70; i++) {{
-            const angle = (i / 70) * Math.PI * 2 + angleOffset;
-            const r = 75 + Math.sin(angle * 4 + angleOffset * 2) * (isSpeaking ? 12 : 5);
-            ctx.beginPath();
-            ctx.arc(Math.cos(angle) * r, Math.sin(angle) * r, 1.4, 0, Math.PI * 2);
-            ctx.fill();
-        }}
+
+        // 십자 광채 빔
+        const beamColor = isSpeaking ? "rgba(244, 114, 182, 0.8)" : "rgba(255, 255, 255, 0.85)";
+        ctx.strokeStyle = beamColor;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(-16, 0); ctx.lineTo(16, 0);
+        ctx.moveTo(0, -16); ctx.lineTo(0, 16);
+        ctx.stroke();
+
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(0, 0, 2.5, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
+
+        // 흩날리는 별무리 오라
+        particles.forEach((p) => {{
+            const wave = Math.sin(p.baseAngle * 4 + angleOffset * p.freq + p.phase) * (isSpeaking ? 14 : 6);
+            const secondaryWave = Math.cos(p.baseAngle * 2 - angleOffset * 2) * (isSpeaking ? 6 : 3);
+            const r = baseRadius + wave + secondaryWave;
+            
+            const currentAngle = p.baseAngle + (angleOffset * 0.3);
+            const x = cx + Math.cos(currentAngle) * r;
+            const y = cy + Math.sin(currentAngle) * r;
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(x, y, p.size, 0, Math.PI * 2);
+
+            if (isSpeaking) {{
+                ctx.fillStyle = `rgba(244, 114, 182, ${{p.alpha}})`;
+                ctx.shadowColor = '#e879f9';
+                ctx.shadowBlur = 8;
+            }} else {{
+                ctx.fillStyle = `rgba(254, 243, 199, ${{p.alpha}})`;
+                ctx.shadowColor = '#fef08a';
+                ctx.shadowBlur = 4;
+            }}
+
+            ctx.fill();
+            ctx.restore();
+        }});
+
         requestAnimationFrame(draw);
     }}
+
     draw();
 </script>
 """
